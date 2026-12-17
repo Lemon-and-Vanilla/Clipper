@@ -1,0 +1,11 @@
+# Builds go to C:\Dev\build; nothing built belongs in the repo.
+*.exe
+*.dll
+*.obj
+*.pdb
+__pycache__/
+*.log
+# The owner's settings and private Discord link, in case a running copy is ever placed here
+settings.ini
+discord.key
+portable

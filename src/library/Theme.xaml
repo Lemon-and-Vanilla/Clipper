@@ -1,0 +1,192 @@
+<!-- Lumen's components as WPF styles. Colors come from Lumen.xaml, which is generated from design/lumen/tokens.json. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- Lucide icons, 24-unit grid -->
+  <Geometry x:Key="i-star">M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z</Geometry>
+  <Geometry x:Key="i-play">M6 3L20 12L6 21Z</Geometry>
+  <Geometry x:Key="i-pause">M14 4H18V20H14Z M6 4H10V20H6Z</Geometry>
+  <Geometry x:Key="i-folder">M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z</Geometry>
+  <Geometry x:Key="i-trash">M3 6h18 M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6 M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2</Geometry>
+  <Geometry x:Key="i-back">M12 19l-7-7 7-7 M19 12H5</Geometry>
+  <Geometry x:Key="i-settings">M20 7h-9 M14 17H5 M14 17a3 3 0 1 0 6 0a3 3 0 1 0-6 0 M4 7a3 3 0 1 0 6 0a3 3 0 1 0-6 0</Geometry>
+  <Geometry x:Key="i-search">M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M21 21l-4.3-4.3</Geometry>
+  <Geometry x:Key="i-sound">M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z M16 9a5 5 0 0 1 0 6 M19.364 18.364a9 9 0 0 0 0-12.728</Geometry>
+  <Geometry x:Key="i-muted">M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z M22 9l-6 6 M16 9l6 6</Geometry>
+  <Geometry x:Key="i-pencil">M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z</Geometry>
+  <Geometry x:Key="i-film">M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M7 3v18 M3 7.5h4 M3 12h18 M3 16.5h4 M17 3v18 M17 7.5h4 M17 16.5h4</Geometry>
+  <!-- Track colors, only for the editor's timeline: a dark fill and a bright waveform of the same hue. Lumen has no set like this. -->
+  <SolidColorBrush x:Key="track-game" Color="#204454"/><SolidColorBrush x:Key="track-game-bright" Color="#7CC7E4"/>
+  <SolidColorBrush x:Key="track-mic" Color="#533C1A"/><SolidColorBrush x:Key="track-mic-bright" Color="#F2BC69"/>
+  <SolidColorBrush x:Key="track-voice" Color="#3C3363"/><SolidColorBrush x:Key="track-voice-bright" Color="#B9A9F8"/>
+  <SolidColorBrush x:Key="track-other" Color="#214A36"/><SolidColorBrush x:Key="track-other-bright" Color="#82D6A9"/>
+  <Geometry x:Key="i-list">M3 5h.01 M3 12h.01 M3 19h.01 M8 5h13 M8 12h13 M8 19h13</Geometry>
+  <Geometry x:Key="i-close">M18 6L6 18 M6 6l12 12</Geometry>
+  <Geometry x:Key="i-chevron">M6 9l6 6 6-6</Geometry>
+
+  <Style x:Key="icon" TargetType="Path">
+    <Setter Property="Stroke" Value="{StaticResource text-muted}"/>
+    <Setter Property="StrokeThickness" Value="1.5"/>
+    <Setter Property="StrokeStartLineCap" Value="Round"/>
+    <Setter Property="StrokeEndLineCap" Value="Round"/>
+    <Setter Property="StrokeLineJoin" Value="Round"/>
+    <Setter Property="Stretch" Value="Uniform"/>
+    <Setter Property="Width" Value="16"/>
+    <Setter Property="Height" Value="16"/>
+  </Style>
+
+  <!-- Type -->
+  <Style x:Key="display" TargetType="TextBlock"><Setter Property="FontSize" Value="32"/><Setter Property="LineHeight" Value="36"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Typography.NumeralAlignment" Value="Tabular"/></Style>
+  <Style x:Key="title" TargetType="TextBlock"><Setter Property="FontSize" Value="17"/><Setter Property="LineHeight" Value="22"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style x:Key="label" TargetType="TextBlock"><Setter Property="FontSize" Value="13"/><Setter Property="LineHeight" Value="18"/><Setter Property="FontWeight" Value="Medium"/></Style>
+  <Style x:Key="caption" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="LineHeight" Value="16"/><Setter Property="FontWeight" Value="Medium"/><Setter Property="Foreground" Value="{StaticResource text-muted}"/><Setter Property="Typography.NumeralAlignment" Value="Tabular"/></Style>
+  <Style x:Key="overline" TargetType="TextBlock"><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="{StaticResource text-subtle}"/><Setter Property="Margin" Value="0,0,0,8"/></Style>
+
+  <Style x:Key="focus">
+    <Setter Property="Control.Template"><Setter.Value><ControlTemplate><Border Margin="-4" CornerRadius="6" BorderThickness="2" BorderBrush="#597F88"/></ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <!-- Buttons -->
+  <Style x:Key="button-base" TargetType="ButtonBase">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="FontWeight" Value="Medium"/>
+    <Setter Property="Height" Value="36"/>
+    <Setter Property="Padding" Value="16,0"/>
+    <Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="SnapsToDevicePixels" Value="True"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ButtonBase">
+        <Border x:Name="back" Background="{TemplateBinding Background}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+          <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+        </Border>
+        <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter TargetName="back" Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="primary" TargetType="Button" BasedOn="{StaticResource button-base}">
+    <Setter Property="Background" Value="{StaticResource accent}"/><Setter Property="Foreground" Value="{StaticResource on-accent}"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource accent-hover}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="secondary" TargetType="Button" BasedOn="{StaticResource button-base}">
+    <Setter Property="Background" Value="{StaticResource surface-2}"/><Setter Property="Foreground" Value="{StaticResource text}"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource surface-3}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="ghost" TargetType="Button" BasedOn="{StaticResource button-base}">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource text-muted}"/>
+    <Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/><Setter Property="Padding" Value="0"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{StaticResource surface-2}"/></Trigger></Style.Triggers>
+  </Style>
+
+  <!-- Segmented control: RadioButtons inside a surface-2 track -->
+  <Style x:Key="segment" TargetType="RadioButton">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/>
+    <Setter Property="Foreground" Value="{StaticResource text-muted}"/>
+    <Setter Property="FontSize" Value="13"/><Setter Property="FontWeight" Value="Medium"/><Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="RadioButton">
+        <Border x:Name="b" CornerRadius="4" Background="Transparent" Padding="12,0" Height="32"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{StaticResource text}"/></Trigger>
+          <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource surface-3}"/><Setter Property="Foreground" Value="{StaticResource text}"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
+  <!-- Toggle switch: 40x24 -->
+  <Style x:Key="toggle" TargetType="CheckBox">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/><Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="CheckBox">
+        <Border x:Name="track" Width="40" Height="24" CornerRadius="12" Background="{StaticResource surface-3}" BorderBrush="{StaticResource border-strong}" BorderThickness="1">
+          <Ellipse x:Name="thumb" Width="16" Height="16" Fill="{StaticResource text-muted}" HorizontalAlignment="Left" Margin="3,0,0,0"><Ellipse.RenderTransform><TranslateTransform x:Name="slide"/></Ellipse.RenderTransform></Ellipse>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsChecked" Value="True">
+            <Setter TargetName="track" Property="Background" Value="{StaticResource accent}"/><Setter TargetName="thumb" Property="Fill" Value="White"/>
+            <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="slide" Storyboard.TargetProperty="X" To="16" Duration="0:0:0.18"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></Trigger.EnterActions>
+            <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="slide" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.18"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation></Storyboard></BeginStoryboard></Trigger.ExitActions>
+          </Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="track" Property="Opacity" Value="0.4"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
+  <!-- Slider: 6px track, 18px white thumb -->
+  <Style x:Key="track-button" TargetType="RepeatButton"><Setter Property="Focusable" Value="False"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="6" CornerRadius="3" Background="{TemplateBinding Background}"/></Grid></ControlTemplate></Setter.Value></Setter></Style>
+  <Style TargetType="Slider">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/><Setter Property="IsMoveToPointEnabled" Value="True"/><Setter Property="Height" Value="24"/><Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="Slider">
+        <Grid Background="Transparent">
+          <Track x:Name="PART_Track">
+            <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource track-button}" Background="{StaticResource accent}" Margin="0,0,-9,0"/></Track.DecreaseRepeatButton>
+            <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource track-button}" Background="{StaticResource surface-3}" Margin="-9,0,0,0"/></Track.IncreaseRepeatButton>
+            <Track.Thumb><Thumb Width="18" Height="18" Focusable="False" Panel.ZIndex="1"><Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Fill="White"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+          </Track>
+        </Grid>
+        <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter TargetName="PART_Track" Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
+  <!-- Trim handle -->
+  <Style x:Key="handle" TargetType="Thumb">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb"><Grid Background="Transparent"><Border Width="6" CornerRadius="3" Background="White"/></Grid></ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <!-- Text input -->
+  <Style TargetType="TextBox">
+    <Setter Property="Background" Value="{StaticResource surface-2}"/><Setter Property="Foreground" Value="{StaticResource text}"/><Setter Property="CaretBrush" Value="{StaticResource text}"/>
+    <Setter Property="SelectionBrush" Value="{StaticResource accent-hover}"/><Setter Property="BorderBrush" Value="{StaticResource border-strong}"/><Setter Property="Height" Value="36"/><Setter Property="FontSize" Value="14"/><Setter Property="Padding" Value="10,0"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="TextBox">
+        <Grid>
+          <Border x:Name="ring" Margin="-4" CornerRadius="5" BorderThickness="2" BorderBrush="Transparent"/>
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="2"><ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/></Border>
+        </Grid>
+        <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="ring" Property="BorderBrush" Value="#597F88"/></Trigger></ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
+  <!-- Drop-down list -->
+  <Style TargetType="ComboBoxItem">
+    <Setter Property="Foreground" Value="{StaticResource text}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+      <Border x:Name="b" Padding="10,8" CornerRadius="4" Background="Transparent"><ContentPresenter/></Border>
+      <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource accent-soft}"/></Trigger><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource surface-3}"/></Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ComboBox">
+    <Setter Property="Foreground" Value="{StaticResource text}"/><Setter Property="Height" Value="36"/><Setter Property="FontSize" Value="14"/><Setter Property="FocusVisualStyle" Value="{StaticResource focus}"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ComboBox">
+        <Grid>
+          <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+            <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="{StaticResource surface-2}" BorderBrush="{StaticResource border-strong}" BorderThickness="1" CornerRadius="2"><Path Data="{StaticResource i-chevron}" Style="{StaticResource icon}" Width="10" Height="6" HorizontalAlignment="Right" Margin="0,0,12,0"/></Border></ControlTemplate></ToggleButton.Template>
+          </ToggleButton>
+          <ContentPresenter IsHitTestVisible="False" Content="{TemplateBinding SelectionBoxItem}" Margin="10,0,32,0" VerticalAlignment="Center"/>
+          <Popup IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Placement="Bottom" Focusable="False">
+            <Border Background="{StaticResource surface-2}" BorderBrush="{StaticResource border}" BorderThickness="1" CornerRadius="4" Padding="4" Margin="0,4,0,0" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="300"><ScrollViewer><ItemsPresenter/></ScrollViewer></Border>
+          </Popup>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+
+  <!-- Thin scroll bar -->
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="10"/><Setter Property="Background" Value="Transparent"/>
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ScrollBar">
+        <Grid Background="Transparent"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border x:Name="b" Background="{StaticResource surface-3}" CornerRadius="3" Margin="2,0"/><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{StaticResource border-strong}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track></Grid>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ToolTip">
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip"><Border Background="{StaticResource surface-3}" CornerRadius="4" Padding="8,4"><ContentPresenter TextBlock.Foreground="{StaticResource text}" TextBlock.FontSize="12"/></Border></ControlTemplate></Setter.Value></Setter>
+  </Style>
+</ResourceDictionary>

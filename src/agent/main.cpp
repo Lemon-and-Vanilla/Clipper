@@ -1,0 +1,700 @@
+// The tray app. Always running, does almost nothing until a game starts: it watches which window is in front, starts
+// and supervises the recorder, and handles the hotkey, sounds and popups.
+#include "games.h"
+#include "recorder_process.h"
+#include "ui.h"
+#include "../common/process.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <sstream>
+
+#include <shellapi.h>
+#include <mmsystem.h>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr UINT WM_TRAY = WM_APP + 1, WM_RECORDER = WM_APP + 2, WM_FRONT = WM_APP + 3, WM_SHOWMENU = WM_APP + 4;
+constexpr int kHotkey = 1, kSendHotkey = 2, kTick = 1, kOfferEnds = 2;
+constexpr int kOfferMs = 10000;
+
+struct Target {
+    enum Kind { None, Game, Monitor, Window } kind = None;
+    HWND window = nullptr;
+    DWORD process = 0;
+    int monitor = 0;
+    std::wstring name, exe;
+    bool same(const Target& o) const { return kind == o.kind && window == o.window && monitor == o.monitor; }
+};
+
+struct Event { int id; std::string line; bool ended; DWORD code; };
+
+struct App {
+    HINSTANCE instance = nullptr;
+    HWND window = nullptr;
+    UINT taskbarCreated = 0;
+    Settings settings;
+    fs::file_time_type settingsTime{};
+    std::vector<InstalledGame> installed;
+    double installedAt = 0;
+
+    Target target, manual;
+    std::unique_ptr<RecorderProcess> recorder;
+    std::atomic<int> retiring{0};                      // old recorders still finishing a save
+    int nextId = 1;
+    bool ready = false, closing = false;               // closing: the game ended and its last minute is still held
+    double startedAt = 0, lastStatus = 0, restartAt = 0, held = 0;
+    int failures = 0;
+    std::string lastError;
+    bool onMonitorFallback = false, blocked = false, micMissing = false, micFallback = false, micSilent = false, savedElsewhere = false;
+    bool noPicture = false;                            // the recorder runs, but nothing to see has arrived yet
+
+    std::wstring offered;                              // the clip that the send hotkey would send
+    std::deque<double> saves;                          // key presses waiting for an answer
+    HWND rival = nullptr;                              // another game that came to the front
+    double rivalSince = 0;
+    std::wstring maybeGame, maybeName;                 // fullscreen app we aren't sure about
+    double maybeSince = 0;
+    std::vector<std::wstring> asked;                   // asked about once, so never again until the next start
+    bool choosing = false, hotkeyOk = false;
+    Light shownLight = Light(-1);
+    std::wstring shownTip, shownTitle;
+    std::vector<uint8_t> goodSound, badSound;
+
+    std::mutex eventLock;
+    std::deque<Event> events;
+} app;
+
+std::wstring windowText(HWND w) {
+    wchar_t t[256]{};
+    GetWindowTextW(w, t, 256);                         // reads the title Windows keeps, without asking the program
+    return t;
+}
+
+WindowInfo describe(HWND w, DWORD* process = nullptr) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (process) *process = pid;
+    wchar_t name[256]{};
+    GetClassNameW(w, name, 256);
+    return {pid ? processPath(pid) : L"", windowText(w), name};
+}
+
+bool coversMonitor(HWND w) {
+    RECT r{};
+    MONITORINFO m{sizeof m};
+    return GetWindowRect(w, &r) && GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &m) && r.left <= m.rcMonitor.left &&
+           r.top <= m.rcMonitor.top && r.right >= m.rcMonitor.right && r.bottom >= m.rcMonitor.bottom;
+}
+
+std::vector<HMONITOR> monitors() {
+    std::vector<HMONITOR> out;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL { reinterpret_cast<std::vector<HMONITOR>*>(p)->push_back(m); return TRUE; }, LPARAM(&out));
+    return out;
+}
+
+HMONITOR targetMonitor() {
+    if (app.target.window && IsWindow(app.target.window)) return MonitorFromWindow(app.target.window, MONITOR_DEFAULTTOPRIMARY);
+    const auto all = monitors();
+    if (app.target.kind == Target::Monitor && app.target.monitor < int(all.size())) return all[app.target.monitor];
+    return MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
+}
+
+// ---------------------------------------------------------------- sounds and popups
+
+// Two soft notes as an in-memory sound file. Rising = saved, falling = something is wrong.
+std::vector<uint8_t> makeSound(double first, double second, double volume) {
+    constexpr int rate = 48000, note = rate * 9 / 100, total = note * 3;
+    std::vector<uint8_t> out(44 + total * 2);
+    auto put = [&](size_t at, uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) out[at + i] = uint8_t(v >> (8 * i)); };
+    memcpy(&out[0], "RIFF", 4); put(4, uint32_t(out.size() - 8), 4); memcpy(&out[8], "WAVEfmt ", 8);
+    put(16, 16, 4); put(20, 1, 2); put(22, 1, 2); put(24, rate, 4); put(28, rate * 2, 4); put(32, 2, 2); put(34, 16, 2);
+    memcpy(&out[36], "data", 4); put(40, total * 2, 4);
+    for (int i = 0; i < total; ++i) {
+        double v = 0;
+        for (int n = 0; n < 2; ++n) {
+            const int t = i - n * note;
+            if (t < 0) continue;
+            const double env = std::min(1.0, t / (rate * 0.004)) * std::exp(-t / (rate * 0.045));
+            v += env * std::sin(2 * 3.14159265358979 * (n ? second : first) * t / rate);
+        }
+        put(44 + size_t(i) * 2, uint16_t(int16_t(v * volume * 32767)), 2);
+    }
+    return out;
+}
+
+void play(const std::vector<uint8_t>& sound) {
+    if (app.settings.sound) PlaySoundW(reinterpret_cast<LPCWSTR>(sound.data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+}
+
+void openClips(const std::wstring& file = L"") {
+    std::error_code e;
+    if (!file.empty() && fs::exists(file, e)) { ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + file + L"\"").c_str(), nullptr, SW_SHOWNORMAL); return; }
+    fs::create_directories(app.settings.clipsFolder, e);
+    ShellExecuteW(nullptr, L"open", app.settings.clipsFolder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void openLibrary(const std::wstring& arguments = L"") {
+    wchar_t self[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const auto exe = fs::path(self).parent_path() / L"library.exe";
+    std::error_code e;
+    if (fs::exists(exe, e)) ShellExecuteW(nullptr, L"open", exe.c_str(), arguments.c_str(), nullptr, SW_SHOWNORMAL);
+    else openClips();
+}
+
+void notify(Light light, const std::wstring& title, const std::wstring& text, std::function<void()> click = {}, int ms = 0) {
+    logLine("notice: %s / %s", utf8(title).c_str(), utf8(text).c_str());
+    if (app.settings.popup || light != Light::Good) showNotice({light, title, text, ms}, targetMonitor(), std::move(click));
+}
+
+// ---------------------------------------------------------------- state
+
+std::wstring hotkeyLabel() { return app.settings.hotkey; }
+
+struct State { Light light; std::wstring word, detail, problem; };
+
+State state() {
+    const auto seconds = std::to_wstring(app.settings.clipSeconds);
+    if (app.recorder && app.ready) {
+        const std::wstring detail = app.target.name + L" · last " + seconds + L" s";
+        if (app.closing) return {Light::Idle, L"Game closed", app.target.name + L" · you can still save the ending", L""};
+        if (nowMs() - app.lastStatus > 12000) return {Light::Bad, L"Not responding", app.target.name, L"The recorder stopped answering and is being restarted."};
+        if (app.noPicture) return {Light::Bad, L"No picture", app.target.name, L"Nothing has been recorded yet, because its window isn't showing anything. Is it minimized? Recording starts as soon as it appears."};
+        if (app.blocked) return {Light::Bad, L"Picture blocked", detail, L"This app doesn't allow its picture to be recorded. Try borderless or windowed mode in the game's settings."};
+        std::wstring problem;
+        if (app.onMonitorFallback) problem = L"This game blocks window recording, so the whole monitor is recorded instead.";
+        else if (app.micMissing) problem = L"No microphone was found. Everything else is being recorded.";
+        else if (app.micFallback) problem = L"Your chosen mic isn't available, so another one is used.";
+        else if (app.micSilent) problem = L"Your microphone has been silent for a while. Check that it isn't muted.";
+        else if (app.savedElsewhere) problem = L"Your clips folder couldn't be used. Clips are going to Videos\\Clips.";
+        return {problem.empty() ? Light::Good : Light::Warning, L"Buffering", detail, problem};
+    }
+    if (app.target.kind != Target::None && app.failures > 0)
+        return {Light::Bad, L"Not recording", app.target.name, L"Recording keeps failing: " + wide(app.lastError.empty() ? "unknown problem" : app.lastError) + L". Trying again."};
+    if (app.target.kind != Target::None) return {Light::Idle, L"Starting", app.target.name, L""};
+    if (!app.hotkeyOk) return {Light::Warning, L"Idle", L"Waiting for a game", hotkeyLabel() + L" is used by another app. Pick a different hotkey in Settings."};
+    if (!app.settings.autoStart) return {Light::Idle, L"Idle", L"Automatic recording is off", L""};
+    return {Light::Idle, L"Idle", L"Waiting for a game", L""};
+}
+
+void updateTray(bool add = false) {
+    const State now = state();
+    // The library reads this title to show the same status.
+    const std::wstring title = std::to_wstring(int(now.light)) + L"\t" + now.word + L"\t" + now.detail + L"\t" + now.problem;
+    if (title != app.shownTitle) { app.shownTitle = title; SetWindowTextW(app.window, title.c_str()); }
+    std::wstring tip = std::wstring(APP_NAME) + L": " + now.word + L"\n" + now.detail;
+    if (tip.size() > 127) tip.resize(127);
+    if (!add && now.light == app.shownLight && tip == app.shownTip) return;
+    app.shownLight = now.light;
+    app.shownTip = tip;
+    NOTIFYICONDATAW n{};
+    n.cbSize = sizeof n;
+    n.hWnd = app.window;
+    n.uID = 1;
+    n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
+    n.uCallbackMessage = WM_TRAY;
+    n.hIcon = trayIcon(now.light);
+    wcscpy_s(n.szTip, tip.c_str());
+    if (!Shell_NotifyIconW(add ? NIM_ADD : NIM_MODIFY, &n) && !add) Shell_NotifyIconW(NIM_ADD, &n);
+    n.uVersion = NOTIFYICON_VERSION_4;
+    if (add) Shell_NotifyIconW(NIM_SETVERSION, &n);
+    DestroyIcon(n.hIcon);
+    refreshFlyout();
+}
+
+// ---------------------------------------------------------------- sending to Discord
+
+bool parseHotkey(const std::wstring& text, UINT& modifiers, UINT& key);
+
+// The hotkey is only taken from other apps for a few seconds after each clip.
+void endOffer() {
+    if (app.offered.empty()) return;
+    app.offered.clear();
+    KillTimer(app.window, kOfferEnds);
+    UnregisterHotKey(app.window, kSendHotkey);
+}
+
+bool offer(const std::wstring& clip) {
+    endOffer();
+    UINT modifiers, key;
+    if (!app.settings.discordReady || !parseHotkey(app.settings.sendHotkey, modifiers, key)) return false;
+    if (!RegisterHotKey(app.window, kSendHotkey, modifiers, key)) { logLine("send hotkey is taken"); return false; }
+    app.offered = clip;
+    SetTimer(app.window, kOfferEnds, kOfferMs, nullptr);
+    return true;
+}
+
+// library.exe shrinks the clip and posts it, then prints how it went.
+std::string runSender(const std::wstring& clip) {
+    const std::string broken = "send-failed\tThe sender couldn't start.";
+    wchar_t self[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const auto exe = fs::path(self).parent_path() / L"library.exe";
+    std::wstring command = L"\"" + exe.wstring() + L"\" --send \"" + clip + L"\"";
+    SECURITY_ATTRIBUTES share{sizeof share, nullptr, TRUE};
+    winrt::handle read, write;
+    if (!CreatePipe(read.put(), write.put(), &share, 0)) return broken;
+    SetHandleInformation(read.get(), HANDLE_FLAG_INHERIT, 0);
+    // Pass on this one handle and nothing else.
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<uint8_t> room(size);
+    STARTUPINFOEXW start{};
+    start.StartupInfo.cb = sizeof start;
+    start.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    start.StartupInfo.hStdOutput = write.get();
+    start.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
+    HANDLE only = write.get();
+    if (!InitializeProcThreadAttributeList(start.lpAttributeList, 1, 0, &size) ||
+        !UpdateProcThreadAttribute(start.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &only, sizeof only, nullptr, nullptr)) return broken;
+    PROCESS_INFORMATION p{};
+    const BOOL ok = CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &start.StartupInfo, &p);
+    DeleteProcThreadAttributeList(start.lpAttributeList);
+    if (!ok) return broken;
+    CloseHandle(p.hThread);
+    CloseHandle(p.hProcess);
+    write.close();
+    std::string said;
+    char part[512];
+    for (DWORD n = 0; ReadFile(read.get(), part, sizeof part, &n, nullptr) && n;) said.append(part, n);
+    while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
+    if (said.rfind("\xEF\xBB\xBF", 0) == 0) said.erase(0, 3);
+    return said.empty() ? "send-failed\tThe sender stopped unexpectedly." : said;
+}
+
+void sendOffered() {
+    const std::wstring clip = app.offered;
+    if (clip.empty()) return;
+    endOffer();
+    notify(Light::Idle, L"Sending to Discord", L"You can keep playing.", {}, 2500);
+    std::thread([clip] {
+        std::string result = runSender(clip);
+        { std::lock_guard lock(app.eventLock); app.events.push_back({0, std::move(result), false, 0}); }
+        PostMessageW(app.window, WM_RECORDER, 0, 0);
+    }).detach();
+}
+
+// ---------------------------------------------------------------- recorder
+
+void stopRecorder() {
+    if (app.recorder) {                                // it may be finishing a save, so don't wait for it here
+        ++app.retiring;
+        std::thread([old = app.recorder.release()] { delete old; --app.retiring; }).detach();
+    }
+    app.ready = app.closing = app.noPicture = false;
+}
+
+std::wstring quoted(std::wstring s) {
+    std::replace(s.begin(), s.end(), L'"', L'\'');
+    while (!s.empty() && s.back() == L'\\') s.pop_back();
+    return L"\"" + s + L"\"";
+}
+
+void startRecorder() {
+    stopRecorder();
+    const Target& t = app.target;
+    std::wstring args = L"--name " + quoted(t.name);
+    if (t.kind == Target::Monitor) args += L" --monitor " + std::to_wstring(t.monitor);
+    else args += L" --window " + std::to_wstring(reinterpret_cast<uintptr_t>(t.window)) + L" --process " + std::to_wstring(t.process);
+    app.onMonitorFallback = app.blocked = app.micMissing = app.micFallback = app.micSilent = app.savedElsewhere = false;
+    app.startedAt = app.lastStatus = nowMs();
+    app.restartAt = 0;
+    app.held = 0;
+    logLine("starting recorder for %s", utf8(t.name).c_str());
+    try {
+        app.recorder = std::make_unique<RecorderProcess>(app.nextId++, args, [](int id, std::string line, bool ended, DWORD code) {
+            { std::lock_guard lock(app.eventLock); app.events.push_back({id, std::move(line), ended, code}); }
+            PostMessageW(app.window, WM_RECORDER, 0, 0);
+        });
+    } catch (const winrt::hresult_error& e) {
+        app.lastError = utf8(e.message());
+        app.failures++;
+        app.restartAt = nowMs() + 30000;
+        logLine("can't start the recorder: %s", app.lastError.c_str());
+    }
+}
+
+void setTarget(Target t) {
+    if (t.same(app.target) && !app.closing && (app.recorder || app.restartAt > 0)) return;
+    app.target = std::move(t);
+    app.failures = 0;
+    app.lastError.clear();
+    if (app.target.kind == Target::None) stopRecorder();
+    else startRecorder();
+    updateTray();
+}
+
+void save() {
+    logLine("hotkey");
+    if (!app.recorder || !app.ready) {
+        play(app.badSound);
+        const State s = state();
+        notify(app.target.kind == Target::None ? Light::Idle : Light::Bad, L"Nothing to save",
+               app.target.kind == Target::None ? L"No game is being recorded. Click the tray icon to record a monitor or window." : s.problem.empty() ? L"Recording is still starting." : s.problem);
+        return;
+    }
+    if (!app.recorder->send("save")) { play(app.badSound); notify(Light::Bad, L"Clip not saved", L"The recorder stopped. It is being restarted."); return; }
+    app.saves.push_back(nowMs());
+    play(app.goodSound);
+}
+
+void handle(const Event& e) {
+    const bool current = app.recorder && app.recorder->id == e.id;
+    std::vector<std::string> part;
+    std::stringstream in(e.line);
+    for (std::string p; std::getline(in, p, '\t');) part.push_back(p);
+    const std::string kind = part.empty() ? "" : part[0];
+    if (kind != "status" && !e.ended) logLine("recorder: %s", e.line.c_str());
+
+    // Saves are reported even if a newer recorder has taken over since.
+    if (kind == "saved" && part.size() >= 3) {
+        if (!app.saves.empty()) app.saves.pop_front();
+        const std::wstring path = wide(part[1]);
+        const bool elsewhere = part.size() > 3;
+        if (elsewhere) app.savedElsewhere = true;
+        const bool canSend = offer(path);
+        notify(elsewhere ? Light::Warning : Light::Good, L"Saved " + std::to_wstring(int(atof(part[2].c_str()))) + L" s",
+               fs::path(path).parent_path().filename().wstring() + (elsewhere ? L" · in Videos\\Clips, because your clips folder couldn't be used" : L"") +
+                   (canSend ? L"\nPress " + app.settings.sendHotkey + L" to send it to Discord" : L""), [path, elsewhere] { if (elsewhere) openClips(path); else openLibrary(L"--clips"); }, canSend ? 6000 : 0);   // the library only lists your clips folder
+    } else if (kind == "sent") {
+        notify(Light::Good, L"Sent to Discord", L"");
+    } else if (kind == "send-failed") {
+        play(app.badSound);
+        notify(Light::Bad, L"Not sent to Discord", wide(part.size() > 1 ? part[1] : "unknown problem") + L" The clip is still saved.");
+    } else if (kind == "save-failed") {
+        if (!app.saves.empty()) app.saves.pop_front();
+        play(app.badSound);
+        notify(Light::Bad, L"Clip not saved", wide(part.size() > 1 ? part[1] : "unknown problem"));
+    }
+    if (!current) return;
+
+    if (e.ended) {
+        const bool expected = app.closing && e.code == 0;
+        logLine("recorder ended with code %lu", e.code);
+        for (; !app.saves.empty(); app.saves.pop_front()) notify(Light::Bad, L"Clip not saved", L"The recorder stopped before it could finish.");
+        stopRecorder();
+        if (expected) { app.target = {}; app.failures = 0; }
+        else if (app.target.kind != Target::None) {
+            if (nowMs() - app.startedAt > 60000) app.failures = 0;
+            if (++app.failures == 1 && app.startedAt > 0 && nowMs() - app.startedAt > 10000) notify(Light::Warning, L"Recording restarted", L"Something interrupted it. The last moments before this are lost.");
+            if (app.failures == 4) notify(Light::Bad, L"Not recording", wide(app.lastError.empty() ? "Recording keeps failing." : app.lastError));
+            app.restartAt = nowMs() + std::min(30000.0, 500 * std::pow(2, app.failures - 1));
+        }
+    } else if (kind == "ready") {
+        app.ready = true;
+        app.lastStatus = nowMs();
+    } else if (kind == "status") {
+        app.lastStatus = nowMs();
+        for (auto& p : part) if (p.rfind("seconds=", 0) == 0) app.held = atof(p.c_str() + 8);
+        if (nowMs() - app.startedAt > 60000) app.failures = 0;
+    } else if (kind == "error") app.lastError = part.size() > 1 ? part[1] : "";
+    else if (kind == "target-closed") {
+        app.closing = true;
+        if (app.manual.kind == Target::Window) app.manual = {};
+    } else if (kind == "fallback") {
+        app.onMonitorFallback = true;
+        notify(Light::Warning, L"Recording your monitor", L"This game blocks window recording, so the whole monitor is recorded while the game is in front.");
+    } else if (kind == "black") {
+        app.blocked = true;
+        notify(Light::Bad, L"Picture blocked", L"Windows only shows this app as black. Try borderless or windowed mode.");
+    } else if (kind == "picture" && part.size() > 1) {
+        app.noPicture = part[1] == "none";
+    } else if (kind == "mic" && part.size() > 1) {
+        app.micMissing = part[1] == "missing";
+        app.micFallback = part[1] == "fallback";
+        app.micSilent = part[1] == "silent";
+    }
+    updateTray();
+}
+
+// ---------------------------------------------------------------- watching for games
+
+void look() {
+    if (app.manual.kind != Target::None || !app.settings.autoStart) return;
+    const HWND front = GetAncestor(GetForegroundWindow(), GA_ROOT);
+    if (!front || front == app.window || !IsWindowVisible(front) || IsIconic(front)) return;
+    if (app.target.kind == Target::Game && front == app.target.window && !app.closing) { app.rival = nullptr; return; }
+    RECT client{};
+    GetClientRect(front, &client);
+    if (client.right < 640 || client.bottom < 360) return;            // splash screens and launchers
+    DWORD pid = 0;
+    const WindowInfo info = describe(front, &pid);
+    if (pid == GetCurrentProcessId()) return;
+
+    if (nowMs() - app.installedAt > 10 * 60000) { app.installed = findInstalledGames(); app.installedAt = nowMs(); logLine("%zu installed games found", app.installed.size()); }
+    const Identity who = identify(info, app.installed, app.settings);
+    if (who.verdict == Verdict::MaybeGame && coversMonitor(front)) {
+        if (app.maybeGame != info.exe()) { app.maybeGame = info.exe(); app.maybeName = who.name; app.maybeSince = nowMs(); }
+        else if (!listHas(app.asked, info.exe()) && nowMs() - app.maybeSince > 15000 && app.target.kind == Target::None) {
+            app.asked.push_back(info.exe());
+            notify(Light::Idle, L"Is " + who.name + L" a game?", L"It isn't being recorded. To record it, click the tray icon and choose “Record " + who.name + L"”.");
+        }
+    }
+    if (who.verdict != Verdict::Game) return;
+
+    Target found{Target::Game, front, pid, 0, who.name, info.exe()};
+    const bool busy = app.target.kind == Target::Game && !app.closing && IsWindow(app.target.window);
+    if (busy && pid != app.target.process) {
+        // A second game: switch once it has clearly taken over.
+        if (app.rival != front) { app.rival = front; app.rivalSince = nowMs(); return; }
+        if (nowMs() - app.rivalSince < 10000) return;
+    } else if (busy) {
+        // The same game opened another window. Follow it only if it's the bigger one.
+        RECT old{};
+        GetClientRect(app.target.window, &old);
+        if (int64_t(client.right) * client.bottom <= int64_t(old.right) * old.bottom) return;
+    }
+    app.rival = nullptr;
+    setTarget(std::move(found));
+}
+
+bool parseHotkey(const std::wstring& text, UINT& modifiers, UINT& key) {
+    modifiers = MOD_NOREPEAT;
+    key = 0;
+    std::wstringstream in(text);
+    for (std::wstring p; std::getline(in, p, L'+');) {
+        p.erase(std::remove(p.begin(), p.end(), L' '), p.end());
+        CharUpperBuffW(p.data(), DWORD(p.size()));
+        if (p == L"ALT") modifiers |= MOD_ALT;
+        else if (p == L"CTRL") modifiers |= MOD_CONTROL;
+        else if (p == L"SHIFT") modifiers |= MOD_SHIFT;
+        else if (p.size() == 1 && ((p[0] >= L'A' && p[0] <= L'Z') || (p[0] >= L'0' && p[0] <= L'9'))) key = p[0];
+        else if (p.size() > 1 && p[0] == L'F') { const int n = _wtoi(p.c_str() + 1); if (n >= 1 && n <= 24) key = UINT(VK_F1 + n - 1); }
+        else {
+            static const std::pair<const wchar_t*, UINT> names[] = {{L"INSERT", VK_INSERT}, {L"DELETE", VK_DELETE}, {L"HOME", VK_HOME}, {L"END", VK_END}, {L"PAGEUP", VK_PRIOR},
+                {L"PAGEDOWN", VK_NEXT}, {L"PAUSE", VK_PAUSE}, {L"SCROLLLOCK", VK_SCROLL}, {L"PRINTSCREEN", VK_SNAPSHOT}, {L"NUMMULTIPLY", VK_MULTIPLY}, {L"NUMPLUS", VK_ADD}, {L"NUMMINUS", VK_SUBTRACT}};
+            for (auto& [name, code] : names) if (p == name) key = code;
+            if (p.rfind(L"NUM", 0) == 0 && p.size() == 4 && p[3] >= L'0' && p[3] <= L'9') key = UINT(VK_NUMPAD0 + p[3] - L'0');
+        }
+    }
+    return key != 0;
+}
+
+void loadSettings(bool first) {
+    std::error_code e;
+    const auto time = fs::last_write_time(Settings::path(), e);
+    if (!first && (e || time == app.settingsTime)) return;
+    const Settings old = app.settings;
+    app.settings = Settings();
+    app.settings.load();
+    if (first && e) app.settings.save();
+    app.settingsTime = fs::last_write_time(Settings::path(), e);
+    if (first || old.hotkey != app.settings.hotkey) {
+        UnregisterHotKey(app.window, kHotkey);
+        UINT modifiers, key;
+        app.hotkeyOk = parseHotkey(app.settings.hotkey, modifiers, key) && RegisterHotKey(app.window, kHotkey, modifiers, key);
+        logLine("hotkey %s %s", utf8(app.settings.hotkey).c_str(), app.hotkeyOk ? "ready" : "is taken");
+        if (!app.hotkeyOk) notify(Light::Warning, app.settings.hotkey + L" is taken", L"Another app already uses this hotkey. Pick a different one in Settings.");
+    }
+    if (first) return;
+    logLine("settings changed");
+    // The recorder picks these up without restarting, so the replay it holds isn't lost.
+    if (app.recorder && (old.clipSeconds != app.settings.clipSeconds || old.clipsFolder != app.settings.clipsFolder || old.mic != app.settings.mic ||
+        old.micFallback != app.settings.micFallback || old.voiceApps != app.settings.voiceApps || old.ignoreApps != app.settings.ignoreApps || old.volumeGame != app.settings.volumeGame ||
+        old.volumeMic != app.settings.volumeMic || old.volumeVoice != app.settings.volumeVoice || old.volumeOther != app.settings.volumeOther)) app.recorder->send("reload");
+    if (app.target.kind == Target::Game && listHas(app.settings.neverGames, app.target.exe)) setTarget({});
+    updateTray();
+}
+
+void tick() {
+    loadSettings(false);
+    if (app.target.kind != Target::None && !app.closing && app.target.window && !IsWindow(app.target.window) && !app.recorder) {
+        // The game closed while the recorder was down.
+        if (app.manual.kind == Target::Window) app.manual = {};
+        app.target = {};
+        app.failures = 0;
+    }
+    if (!app.hotkeyOk) {                               // another app had it, maybe only for a moment at sign-in
+        UINT modifiers, key;
+        if (parseHotkey(app.settings.hotkey, modifiers, key) && RegisterHotKey(app.window, kHotkey, modifiers, key)) {
+            app.hotkeyOk = true;
+            logLine("hotkey %s ready after all", utf8(app.settings.hotkey).c_str());
+        }
+    }
+    if (app.restartAt > 0 && nowMs() > app.restartAt && app.target.kind != Target::None) startRecorder();
+    if (app.recorder) {
+        app.recorder->send("status");
+        if (nowMs() - app.lastStatus > 20000) { logLine("recorder isn't answering"); app.lastError = "the recorder froze"; app.lastStatus = nowMs(); app.recorder->kill(); }
+    }
+    if (!app.saves.empty() && nowMs() - app.saves.front() > 60000) { app.saves.pop_front(); notify(Light::Bad, L"Clip not saved", L"Saving took too long. Is the drive busy or disconnected?"); }
+    look();
+    updateTray();
+}
+
+// ---------------------------------------------------------------- menu
+
+struct OpenWindow { HWND window; DWORD process; std::wstring title, exe; };
+
+std::vector<OpenWindow> openWindows() {
+    std::vector<OpenWindow> out;
+    EnumWindows([](HWND w, LPARAM p) -> BOOL {
+        auto& out = *reinterpret_cast<std::vector<OpenWindow>*>(p);
+        RECT r{};
+        if (out.size() >= 8 || !IsWindowVisible(w) || IsIconic(w) || GetWindow(w, GW_OWNER) || (GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
+        GetClientRect(w, &r);
+        const auto title = windowText(w);
+        if (title.empty() || title == L"Program Manager" || r.right < 320 || r.bottom < 200) return TRUE;
+        BOOL cloaked = FALSE;
+        static const auto getAttribute = reinterpret_cast<HRESULT(WINAPI*)(HWND, DWORD, PVOID, DWORD)>(GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmGetWindowAttribute"));
+        if (getAttribute) getAttribute(w, 14 /* DWMWA_CLOAKED */, &cloaked, sizeof cloaked);
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (cloaked || pid == GetCurrentProcessId()) return TRUE;
+        out.push_back({w, pid, title, describe(w).exe()});
+        return TRUE;
+    }, LPARAM(&out));
+    return out;
+}
+
+std::wstring withoutExe(std::wstring n) { if (n.size() > 4 && _wcsicmp(n.c_str() + n.size() - 4, L".exe") == 0) n.resize(n.size() - 4); return n; }
+
+FlyoutContent menu() {
+    const State s = state();
+    FlyoutContent c{APP_NAME, s.light, s.word, s.detail, s.problem, {}};
+    auto add = [&](Row r) { c.rows.push_back(std::move(r)); };
+    auto item = [](Icon icon, std::wstring text, std::wstring value, bool selected, std::function<void()> action, bool stays = false) {
+        return Row{Row::Item, icon, std::move(text), std::move(value), selected, true, std::move(action), stays};
+    };
+    if (app.choosing) {
+        add(item(Icon::Back, L"Back", L"", false, [] { app.choosing = false; }, true));
+        add({Row::Overline, Icon::None, L"CHOOSE A WINDOW"});
+        for (auto& w : openWindows())
+            add(item(Icon::Window, w.title, L"", app.manual.kind == Target::Window && app.manual.window == w.window, [w] {
+                app.manual = {Target::Window, w.window, w.process, 0, withoutExe(w.exe), w.exe};
+                setTarget(app.manual);
+            }));
+        return c;
+    }
+    Row saveRow{Row::Primary, Icon::None, L"Save last " + std::to_wstring(app.settings.clipSeconds) + L" s", hotkeyLabel()};
+    saveRow.enabled = app.recorder && app.ready;
+    saveRow.action = save;
+    add(saveRow);
+
+    add({Row::Overline, Icon::None, L"RECORD"});
+    add(item(Icon::Gamepad, L"Games, automatically", L"", app.manual.kind == Target::None, [] {
+        if (app.manual.kind != Target::None) { app.manual = {}; setTarget({}); }
+        if (!app.settings.autoStart) { app.settings.autoStart = true; app.settings.save(); }
+    }));
+    const auto all = monitors();
+    for (int i = 0; i < int(all.size()); ++i) {
+        MONITORINFO info{sizeof info};
+        GetMonitorInfoW(all[i], &info);
+        const auto size = std::to_wstring(info.rcMonitor.right - info.rcMonitor.left) + L"×" + std::to_wstring(info.rcMonitor.bottom - info.rcMonitor.top);
+        add(item(Icon::Monitor, all.size() == 1 ? L"Whole monitor" : info.dwFlags & MONITORINFOF_PRIMARY ? L"Main monitor" : L"Monitor " + std::to_wstring(i + 1), size,
+                 app.manual.kind == Target::Monitor && app.manual.monitor == i, [i] { app.manual = {Target::Monitor, nullptr, 0, i, L"Desktop", L""}; setTarget(app.manual); }));
+    }
+    add(item(Icon::Window, L"One window", app.manual.kind == Target::Window ? app.manual.name : L"", app.manual.kind == Target::Window, [] { app.choosing = true; }, true));
+    if (!app.maybeGame.empty() && !listHas(app.settings.alwaysGames, app.maybeGame))
+        add(item(Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.alwaysGames.push_back(exe); app.settings.save(); }));
+
+    add({Row::Overline, Icon::None, L"CLIPS"});
+    add(item(Icon::Film, L"Library", L"", false, [] { openLibrary(); }));
+    add(item(Icon::Folder, L"Open folder", L"", false, [] { openClips(); }));
+    add(item(Icon::Settings, L"Settings", L"", false, [] { openLibrary(L"--settings"); }));
+    add(item(Icon::Power, L"Quit", L"", false, [] { DestroyWindow(app.window); }));
+    return c;
+}
+
+void showMenu(POINT at) {
+    app.choosing = false;
+    openFlyout(at, menu, app.target.kind != Target::Game);             // no animation while a game runs
+}
+
+LRESULT CALLBACK windowProc(HWND wnd, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == app.taskbarCreated && m) { updateTray(true); return 0; }  // Explorer restarted
+    switch (m) {
+        case WM_HOTKEY: if (wp == kSendHotkey) sendOffered(); else save(); return 0;
+        case WM_TIMER: if (wp == kOfferEnds) endOffer(); else tick(); return 0;
+        case WM_FRONT: look(); return 0;
+        case WM_TRAY:
+            if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_KEYSELECT) showMenu({short(LOWORD(wp)), short(HIWORD(wp))});
+            return 0;
+        case WM_SHOWMENU: {
+            NOTIFYICONIDENTIFIER id{sizeof id, wnd, 1, {}};
+            RECT r{};
+            if (FAILED(Shell_NotifyIconGetRect(&id, &r))) GetWindowRect(GetDesktopWindow(), &r);
+            showMenu({r.right, r.bottom});
+            return 0;
+        }
+        case WM_RECORDER: {
+            std::deque<Event> now;
+            { std::lock_guard lock(app.eventLock); now.swap(app.events); }
+            for (auto& e : now) handle(e);
+            return 0;
+        }
+        case WM_POWERBROADCAST:
+            // A capture from before sleep can't be trusted.
+            if (wp == PBT_APMRESUMEAUTOMATIC && app.recorder && !app.closing) { logLine("woke from sleep"); app.restartAt = nowMs() + 3000; stopRecorder(); }
+            return TRUE;
+        case WM_QUERYENDSESSION: return TRUE;
+        case WM_ENDSESSION: if (wp) DestroyWindow(wnd); return 0;
+        case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(wnd, m, wp, lp);
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    wchar_t test[32]{};                                                // tests run a second copy next to the real one
+    GetEnvironmentVariableW(L"CLIPPER_TEST_NAME", test, 32);
+    const std::wstring className = std::wstring(L"ClipperAgent") + test;
+    winrt::handle once{CreateMutexW(nullptr, TRUE, (className + L"Running").c_str())};
+    const bool alreadyRunning = GetLastError() == ERROR_ALREADY_EXISTS, quit = wcsstr(arguments, L"--quit") != nullptr;
+    if (alreadyRunning || quit) {                                      // already running: show its menu, or end it
+        if (HWND other = FindWindowW(className.c_str(), nullptr)) {
+            AllowSetForegroundWindow(ASFW_ANY);
+            PostMessageW(other, quit ? WM_CLOSE : WM_SHOWMENU, 0, 0);
+            if (quit) WaitForSingleObject(once.get(), 30000);          // released when it has really finished
+        }
+        return 0;
+    }
+    winrt::init_apartment(winrt::apartment_type::single_threaded);
+    logOpen(L"agent.log");
+    app.instance = instance;
+    app.goodSound = makeSound(784, 1175, 0.12);
+    app.badSound = makeSound(392, 294, 0.16);
+    uiStart(instance);
+
+    WNDCLASSW c{};
+    c.lpfnWndProc = windowProc;
+    c.hInstance = instance;
+    c.lpszClassName = className.c_str();
+    RegisterClassW(&c);
+    app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+    app.window = CreateWindowExW(WS_EX_TOOLWINDOW, className.c_str(), APP_NAME, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
+
+    loadSettings(true);
+    app.installed = findInstalledGames();
+    app.installedAt = nowMs();
+    logLine("%zu installed games found", app.installed.size());
+    updateTray(true);
+    if (const wchar_t* at = wcsstr(arguments, L"--monitor ")) { app.manual = {Target::Monitor, nullptr, 0, _wtoi(at + 10), L"Desktop", L""}; setTarget(app.manual); }
+    SetTimer(app.window, kTick, 2000, nullptr);
+    const HWINEVENTHOOK hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
+        [](HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) { PostMessageW(app.window, WM_FRONT, 0, 0); }, 0, 0, WINEVENT_OUTOFCONTEXT);
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+
+    UnhookWinEvent(hook);
+    UnregisterHotKey(nullptr, kHotkey);
+    NOTIFYICONDATAW n{};
+    n.cbSize = sizeof n;
+    n.hWnd = app.window;
+    n.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &n);
+    stopRecorder();
+    while (app.retiring > 0) Sleep(20);                                // a save may still be being written
+    uiStop();
+    logLine("bye");
+    return 0;
+}

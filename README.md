@@ -1,0 +1,46 @@
+# Clipper (working title)
+
+An instant replay app for Windows 11. It keeps the last moments of your game in memory, and a hotkey saves them as a video. The plan and the reasons behind it are in [DESIGN.md](DESIGN.md).
+
+## Using it
+
+1. Run `package.ps1`. It builds everything and puts a ready-to-use copy in `C:\Dev\Clipper`.
+2. Start `C:\Dev\Clipper\agent.exe`. An icon appears in the tray.
+3. Play a game. The icon's dot turns green while it records.
+4. Press `Alt+F8` to save the last 30 seconds.
+
+Click the tray icon for the menu, clips and settings.
+
+## What's in here
+
+| Folder | Contents |
+|---|---|
+| `src/agent` | Tray app: hotkey, game detection, popup, and restarting the recorder |
+| `src/recorder` | Screen and sound capture, the memory buffer, and writing clips |
+| `src/library` | Clip library, editor and settings (C#) |
+| `src/common` | Code shared by the tray app and recorder |
+| `tests` | Automated tests |
+| `design/lumen` | The Lumen design system. Colors are generated from `tokens.json`. |
+| `spikes` | Early test programs. `fake_game` is still used by the tests. |
+
+Build output goes to `C:\Dev\build`, outside the repo.
+
+## Tests
+
+| Command | What it checks |
+|---|---|
+| `build.ps1` | Builds, then runs the quick tests |
+| `python tests/live.py` | Records a test game and inspects the clips |
+| `python tests/failures.py` | Crashes, freezes, blocked windows, missing drives |
+| `tests\LibraryUi.cs` (built as `libraryui.exe`) | The whole library window, on copies of clips, without touching the mouse or sound |
+| `python tests/sync.py 40` | Sound and picture stay together for 40 minutes |
+| `python tests/launcher.py` | A browser that launched the game keeps its own sound track |
+| `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, and settings changed while recording |
+| `python tests/discord.py` | Sending clips to a channel, against a stand-in for Discord on this PC |
+| `python tests/fps_cost.py` | FPS lost to recording |
+
+The Python tests open windows and move the mouse, so don't use the PC while they run. They only send input to their own windows.
+
+## If something goes wrong
+
+Look at `agent.log`, `recorder.log` and `library.log` next to the programs.
