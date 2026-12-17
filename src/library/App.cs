@@ -336,7 +336,7 @@ public class RowPanel : StackPanel {
         card.KeyDown += (s, e) => { if (e.Key == Key.Enter) { owner.OpenClip(clip); e.Handled = true; } };
         System.Windows.Automation.AutomationProperties.SetName(card, clip.Game + ", " + clip.Title);
 
-        Thumbs.Show(clip, card, 480, b => picture.Source = b, () => { length.Text = LibraryWindow.Clock(clip.Seconds); badge.Visibility = Visibility.Visible; });
+        Thumbs.Show(clip, card, 480, b => picture.Source = b, () => { length.Text = LibraryWindow.Clock(clip.Length); badge.Visibility = Visibility.Visible; });
         return card;
     }
 }

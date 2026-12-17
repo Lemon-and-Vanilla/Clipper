@@ -21,7 +21,10 @@ public static class LibraryUi {
         int result = 1;
         app.DispatcherUnhandledException += (s, e) => { Console.WriteLine("CRASHED " + e.Exception); e.Handled = true; app.Shutdown(); };
         app.Startup += async (s, e) => {
-            var w = new LibraryWindow { ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = -1800, Top = 60 };
+            // On a second monitor when there is one, so a game on the main monitor is left alone. Never wider than that monitor.
+            var screen = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(m => !m.Primary) ?? System.Windows.Forms.Screen.PrimaryScreen;
+            LibraryWindow.Room = screen.WorkingArea;
+            var w = new LibraryWindow { ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual, Left = LibraryWindow.Room.X + 10, Top = LibraryWindow.Room.Y + 10 };
             w.Show();
             try { result = await w.Work(args[0], args[1]); } catch (Exception x) { Console.WriteLine("CRASHED " + x); }
             w.Close(); app.Shutdown();
@@ -32,6 +35,7 @@ public static class LibraryUi {
 }
 
 public partial class LibraryWindow {
+    public static System.Drawing.Rectangle Room;                  // the monitor the test window must stay on
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, int flags);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, int[] r);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -164,6 +168,7 @@ public partial class LibraryWindow {
         Tap(Find<Canvas>("CropLayer"), System.Windows.Input.Key.Escape);
         Ok("Esc puts the crop back as it was", !cropping && crop == null && Find<Border>("PlayerHost").Visibility == Visibility.Visible && Shown("CropText") == "Crop");
         Press("Crop"); await Until(() => stillsShown > stills + 1);
+        Ok("the clip is still open for cropping", info != null && open != null && cropping, "info " + (info != null) + ", open " + (open == null ? "none" : open.Name) + ", cropping " + cropping + ", page " + (Find<FrameworkElement>("EditorPage").Visibility));
         drag("left", info.Width / 2.0 - info.Height / 2.0, 0); drag("right", -(info.Width / 2.0 - info.Height / 2.0), 0);
         await Picture("3c-crop-square");
         Press("CropDone");
@@ -193,6 +198,22 @@ public partial class LibraryWindow {
         Find<TextBox>("DrawerSearch").Text = "";
         Tap(Find<TextBox>("DrawerSearch"), System.Windows.Input.Key.Escape);
         Ok("Esc hides the list but stays on the clip", !DrawerOpen && open.Path == second.Path);
+
+        // Edits are remembered: the first clip was trimmed and cropped, and comes back that way.
+        var remembered = EditStore.Get(first.Path);
+        Ok("the trim and crop were remembered", remembered != null && remembered.Start > 0.1 && remembered.Crop != null && remembered.Crop.Width == square.Width && first.Edits == remembered && first.Length < first.Seconds - 1,
+            remembered == null ? "nothing" : remembered.Start + "-" + remembered.End + " " + remembered.Crop);
+        Ok("the untouched clip has no edits", EditStore.Get(second.Path) == null && second.Edits == null);
+        OpenClip(first);
+        Ok("reopening a clip brings its edits back", await Until(() => open == first && info != null && Math.Abs(from - remembered.Start) < 0.05 && Math.Abs(to - remembered.End) < 0.05 && crop != null && crop.Width == square.Width, 10)
+            && Find<Button>("UndoEdits").Visibility == Visibility.Visible, from + "-" + to + " " + crop);
+        Ok("and it plays from the trimmed start", await Until(() => position >= remembered.Start - 0.1, 5), position.ToString());
+        info.Parts.First().Volume = 0.5; EditsChanged(); await Task.Delay(800);
+        Ok("a volume change is remembered too", EditStore.Get(first.Path) != null && EditStore.Get(first.Path).Volume.ContainsKey(info.Parts.First().Title));
+        EditStore.Set(first.Path, null); first.Edits = null; first.Thumb = null; OpenClip(first);
+        Ok("undoing edits gives the whole clip back", await Until(() => open == first && info != null && from == 0 && Math.Abs(to - info.Duration) < 0.01 && crop == null && info.Parts.First().Volume == 1, 10)
+            && Find<Button>("UndoEdits").Visibility != Visibility.Visible);
+        OpenClip(second); await Until(() => open == second && info != null, 10);
         Press("OpenDrawer"); Find<TextBox>("DrawerSearch").Text = "506k edited"; await Task.Delay(100);
         Tap(Find<TextBox>("DrawerSearch"), System.Windows.Input.Key.Enter);
         Ok("Enter opens the first match", await Until(() => open.Name == "506K drop (edited)" && info != null && position > 0.1));
@@ -206,9 +227,9 @@ public partial class LibraryWindow {
         DeleteNow();                                               // straight away, while the clip is still being read
         Ok("delete moves on to the next clip", !File.Exists(gone) && open != null && open.Path != gone && await Until(() => info != null));
         Width = MinWidth; Height = MinHeight; await Task.Delay(300); await Picture("7-small");
-        Width = 1900; Height = 960; ShowDrawer(false); await Task.Delay(300); await Picture("8-large"); await Task.Delay(1500); await Picture("8b-large-later");
+        Width = Math.Min(1900, Room.Width - 20); Height = Math.Min(960, Room.Height - 20); ShowDrawer(false); await Task.Delay(300); await Picture("8-large"); await Task.Delay(1500); await Picture("8b-large-later");
         Ok("the picture shows after quick switching", ScreenPicture("8c-large-screen"));
-        Width = 1280; Height = 860; ShowLibrary(); await Task.Delay(800); await Picture("9-library");
+        Width = Math.Min(1280, Room.Width - 20); Height = Math.Min(860, Room.Height - 20); ShowLibrary(); await Task.Delay(800); await Picture("9-library");
         Ok("player closed", player == null);
         if (Environment.GetEnvironmentVariable("CLIPPER_TEST_DISCORD") != null) await Channel();
         Console.WriteLine(bad == 0 ? "ALL OK" : bad + " PROBLEMS");

@@ -206,6 +206,7 @@ public partial class LibraryWindow {
         Find<Button>("Crop").Visibility = Visibility.Visible;
         Find<Button>("CropReset").Visibility = Find<Button>("CropDone").Visibility = Visibility.Collapsed;
         ShowCrop();
+        EditsChanged();
     }
 
     // A new clip starts uncropped.

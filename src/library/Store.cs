@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Web.Script.Serialization;
 
 public static class Data {
     // Same rule as the recorder: a file named "portable" next to the program keeps everything in that folder.
@@ -61,6 +62,9 @@ public class Clip {
     public double Seconds;                  // 0 until the thumbnail has been made
     public bool Favorite;
     public string Thumb;
+    public ClipEdits Edits;                 // the remembered trim, crop and sound; null for an untouched clip
+    // How long it plays: the trimmed length once it has been trimmed.
+    public double Length { get { return Edits != null && Edits.End > Edits.Start ? Edits.End - Edits.Start : Seconds; } }
     // Our names repeat the game and date. Show just the date for those, and the name itself once it has been changed.
     public bool Named { get { return !System.Text.RegularExpressions.Regex.IsMatch(Name, @"\d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d+\))?$"); } }
     public string Day {
@@ -92,8 +96,9 @@ public static class ClipStore {
             foreach (var f in files) {
                 var c = new Clip { Path = f.FullName, Name = Path.GetFileNameWithoutExtension(f.Name), Game = dir == root ? "Other" : dir.Name, Time = TimeOf(f), Bytes = f.Length };
                 lock (favorites) c.Favorite = favorites.Contains(c.Path);
+                c.Edits = EditStore.Get(c.Path);
                 string t;
-                if (thumbs.TryGetValue(Key(c), out t)) UseThumb(c, t);
+                if (thumbs.TryGetValue(ThumbKey(c, c.Edits), out t)) UseThumb(c, t);
                 clips.Add(c);
             }
         }
@@ -107,6 +112,8 @@ public static class ClipStore {
     static string Key(Clip c) {
         using (var sha = SHA1.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(c.Name + "|" + c.Bytes + "|" + c.Time.Ticks))).Replace("-", "").Substring(0, 20);
     }
+    // An edited clip's picture shows its trimmed start and its crop, so it gets its own file.
+    static string ThumbKey(Clip c, ClipEdits edits) { string look = edits == null ? null : edits.Look; return Key(c) + (look == null ? "" : "e" + look); }
     static void UseThumb(Clip c, string file) {
         var n = Path.GetFileNameWithoutExtension(file);
         int ms;
@@ -116,9 +123,12 @@ public static class ClipStore {
     public static void MakeThumb(Clip c) {
         if (c.Thumb != null) return;
         string temp = Path.Combine(ThumbFolder, Guid.NewGuid().ToString("N") + ".tmp.jpg");
-        double seconds = Media.Thumbnail(c.Path, temp);
-        string final = Path.Combine(ThumbFolder, Key(c) + "-" + (int)(seconds * 1000) + ".jpg");
+        var edits = c.Edits;
+        double seconds = edits == null ? Media.Thumbnail(c.Path, temp) : Media.Thumbnail(c.Path, temp, edits.Start + Math.Min(0.5, Math.Max(0, edits.End - edits.Start) / 2), edits.Crop);
+        string key = ThumbKey(c, edits), final = Path.Combine(ThumbFolder, key + "-" + (int)(seconds * 1000) + ".jpg");
         if (File.Exists(final)) File.Delete(temp); else File.Move(temp, final);
+        // Pictures of earlier edits of this clip aren't needed any more.
+        foreach (var old in Directory.GetFiles(ThumbFolder, Key(c) + "e*.jpg")) if (!old.Equals(final, StringComparison.OrdinalIgnoreCase)) try { File.Delete(old); } catch { }
         UseThumb(c, final);
     }
     public static void SetFavorite(Clip c, bool on) {
@@ -134,8 +144,92 @@ public static class ClipStore {
         bool star = c.Favorite;
         if (star) SetFavorite(c, false);
         File.Move(c.Path, to);
+        try { EditStore.Move(c.Path, to); } catch { }             // the rename itself has happened; at worst the edits are forgotten
         c.Path = to;
         c.Name = name;
         if (star) SetFavorite(c, true);
+    }
+}
+
+// What was changed in a clip, kept outside the clip so the original file is never touched.
+public class ClipEdits {
+    public double Start, End;                                 // seconds into the original
+    public Crop Crop;
+    public Dictionary<string, double> Volume = new Dictionary<string, double>();     // by track name; missing means 100%
+    public List<string> Muted = new List<string>();
+    // What the clip's picture depends on; null when it's the same as the original's.
+    [ScriptIgnore] public string Look {
+        get {
+            if (Crop == null && Start < 0.05) return null;
+            string what = Math.Round(Start * 10) + (Crop == null ? "" : "|" + Crop.X + "," + Crop.Y + "," + Crop.Width + "," + Crop.Height);
+            using (var sha = SHA1.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(what))).Replace("-", "").Substring(0, 8);
+        }
+    }
+    public bool HasSound { get { return Volume.Count > 0 || Muted.Count > 0; } }
+    // Null when nothing differs from the original, so untouched clips leave no trace.
+    public static ClipEdits Of(double start, double end, double duration, Crop crop, IEnumerable<Track> tracks) {
+        var e = new ClipEdits { Start = Math.Round(start, 3), End = Math.Round(end, 3), Crop = crop };
+        foreach (var t in tracks) {
+            if (Math.Abs(t.Volume - 1) > 0.001) e.Volume[t.Title] = Math.Round(t.Volume, 3);
+            if (t.Muted) e.Muted.Add(t.Title);
+        }
+        bool whole = start < 0.01 && end > duration - 0.01;
+        return whole && crop == null && e.Volume.Count == 0 && e.Muted.Count == 0 ? null : e;
+    }
+    // The trim and crop as an export of this clip, kept inside it in case the file has changed since.
+    public Edit ToEdit(MediaInfo info) {
+        double start = Math.Max(0, Math.Min(info.Duration - 0.5, Start)), end = Math.Min(info.Duration, Math.Max(start + 0.5, End));
+        return new Edit { Start = start, End = end, Exact = start - Media.FastStart(info, start) > 0.008,
+            Crop = Crop == null ? null : Crop.Fit(Crop.X, Crop.Y, Crop.Width, Crop.Height, info.Width, info.Height) };
+    }
+    // Sets a freshly read clip's tracks to the remembered sound.
+    public void ApplySound(IEnumerable<Track> tracks) {
+        foreach (var t in tracks) { double v; t.Volume = Volume.TryGetValue(t.Title, out v) ? v : 1; t.Muted = Muted.Contains(t.Title); }
+    }
+}
+
+// Every clip's edits, in edits.json beside the settings, by the clip's path (like favorites).
+public static class EditStore {
+    static readonly string FilePath = Path.Combine(Data.Folder, "edits.json");
+    static readonly object gate = new object();
+    static Dictionary<string, ClipEdits> all;
+    static Dictionary<string, ClipEdits> Loaded() {
+        if (all != null) return all;
+        var read = new Dictionary<string, ClipEdits>(StringComparer.OrdinalIgnoreCase);
+        string text = null;
+        // Briefly busy (another Clipper reading it, antivirus): try again. Never treat that as empty, or the next save would wipe everything.
+        for (int attempt = 0; File.Exists(FilePath); attempt++) {
+            try {
+                using (var f = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(f, Encoding.UTF8)) text = r.ReadToEnd();
+                break;
+            } catch (IOException) { if (attempt >= 10) throw; System.Threading.Thread.Sleep(100); }
+        }
+        if (text != null) {
+            try {
+                foreach (var kv in Json().Deserialize<Dictionary<string, ClipEdits>>(text))
+                    if (kv.Value != null && kv.Value.End > kv.Value.Start) read[kv.Key] = kv.Value;
+            } catch (Exception) {
+                // A damaged file: keep it for a look later rather than lose it.
+                try { File.Copy(FilePath, FilePath + ".bad", true); } catch { }
+            }
+        }
+        return all = read;
+    }
+    static JavaScriptSerializer Json() { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }; }
+    public static ClipEdits Get(string path) { lock (gate) { try { ClipEdits e; return Loaded().TryGetValue(path, out e) ? e : null; } catch (IOException) { return null; } } }
+    public static void Set(string path, ClipEdits edits) {
+        lock (gate) {
+            if (edits == null) { if (!Loaded().Remove(path)) return; } else Loaded()[path] = edits;
+            Save();
+        }
+    }
+    public static void Move(string from, string to) {
+        lock (gate) { ClipEdits e; if (!Loaded().TryGetValue(from, out e)) return; all.Remove(from); all[to] = e; try { Save(); } catch { all.Remove(to); all[from] = e; throw; } }
+    }
+    static void Save() {
+        string temp = FilePath + ".new";
+        File.WriteAllText(temp, Json().Serialize(all), new UTF8Encoding(false));
+        if (File.Exists(FilePath)) File.Replace(temp, FilePath, null); else File.Move(temp, FilePath);
     }
 }

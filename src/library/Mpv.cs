@@ -76,9 +76,9 @@ public class Mpv : IDisposable {
     public void Observe(string property) { Command("observe_property", 1, property); }
     public void Seek(double seconds, bool exact) { Command("seek", seconds, exact ? "absolute+exact" : "absolute+keyframes"); }
 
-    public void Load(string path, string mix) {
+    public void Load(string path, string mix, double start = 0) {
         Set("lavfi-complex", "");
-        Command("loadfile", path, "replace", -1, new Dictionary<string, string> { { "lavfi-complex", mix ?? "" }, { "aid", mix == null ? "no" : "auto" }, { "pause", "no" } });
+        Command("loadfile", path, "replace", -1, new Dictionary<string, string> { { "lavfi-complex", mix ?? "" }, { "aid", mix == null ? "no" : "auto" }, { "pause", "no" }, { "start", start.ToString("0.###", Inv) } });
     }
     // mpv numbers sound tracks from 1.
     public static string Mix(MediaInfo info) { return Media.MixFilter(info.Parts, t => "[aid" + (t.Index + 1) + "]", "ao"); }

@@ -81,6 +81,7 @@
         <Button x:Name="Reveal" DockPanel.Dock="Right" Style="{StaticResource ghost}" ToolTip="Show in File Explorer" Margin="0,0,4,0"><Path Data="{StaticResource i-folder}" Style="{StaticResource icon}"/></Button>
         <Button x:Name="Rename" DockPanel.Dock="Right" Style="{StaticResource ghost}" ToolTip="Rename" Margin="0,0,4,0"><Path Data="{StaticResource i-pencil}" Style="{StaticResource icon}"/></Button>
         <Button x:Name="Star" DockPanel.Dock="Right" Style="{StaticResource ghost}" ToolTip="Favorite" Margin="8,0,4,0"><Path x:Name="StarIcon" Data="{StaticResource i-star}" Style="{StaticResource icon}"/></Button>
+        <Button x:Name="UndoEdits" DockPanel.Dock="Right" Style="{StaticResource secondary}" Content="Undo edits" ToolTip="Back to the clip as it was recorded: whole length, whole picture, original sound" Margin="8,0,4,0" Visibility="Collapsed"/>
         <Grid VerticalAlignment="Center">
           <TextBlock x:Name="ClipName" Style="{StaticResource title}" TextTrimming="CharacterEllipsis"/>
           <TextBox x:Name="NameBox" Visibility="Collapsed" Margin="4,0"/>

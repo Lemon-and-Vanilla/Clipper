@@ -24,6 +24,8 @@ public partial class LibraryWindow {
     Mpv player;
     CancellationTokenSource work, reading = new CancellationTokenSource();
     readonly DispatcherTimer remix = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+    // Edits are remembered on their own, a moment after the last change, so dragging doesn't write the file every frame.
+    readonly DispatcherTimer rememberLater = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
 
     void SetUpEditor() {
         Find<Button>("Back").Click += (s, e) => ShowLibrary();
@@ -40,6 +42,8 @@ public partial class LibraryWindow {
         Find<Button>("SendDiscord").Click += (s, e) => Export(Goal.Send);
         Find<Button>("Cancel").Click += (s, e) => { if (work != null) work.Cancel(); };
         SetUpCrop();
+        rememberLater.Tick += (s, e) => RememberEdits();
+        Find<Button>("UndoEdits").Click += (s, e) => UndoEdits();
         remix.Tick += (s, e) => { remix.Stop(); if (player != null && info != null) player.Set("lavfi-complex", Mpv.Mix(info) ?? ""); };
 
         var trim = Find<Canvas>("Trim");
@@ -55,6 +59,7 @@ public partial class LibraryWindow {
     }
 
     public void OpenClip(Clip clip) {
+        if (rememberLater.IsEnabled) RememberEdits();              // the clip being left keeps its last change
         reading.Cancel(); reading = new CancellationTokenSource();
         open = clip;
         info = null;
@@ -66,6 +71,7 @@ public partial class LibraryWindow {
         Title = "Clipper: " + Find<TextBlock>("ClipName").Text;
         PaintStar();
         if (work == null) ShowResult(null, null);
+        Find<Button>("UndoEdits").Visibility = Visibility.Collapsed;
         Find<StackPanel>("Mixer").Children.Clear();
         Find<Canvas>("Waves").Children.Clear();
         Find<Canvas>("Ruler").Children.Clear();
@@ -98,14 +104,22 @@ public partial class LibraryWindow {
             if (t.IsFaulted) { ShowResult("danger", "This clip can't be opened: " + t.Exception.InnerException.Message); return; }
             info = t.Result;
             to = info.Duration;
-            player.Load(clip.Path, Mpv.Mix(info));
+            var saved = clip.Edits = EditStore.Get(clip.Path);     // pick up where this clip was left (fresh: a rescan makes new Clip objects)
+            if (saved != null) {
+                var edit = saved.ToEdit(info);
+                from = edit.Start; to = edit.End; crop = edit.Crop;
+                saved.ApplySound(info.Parts);
+            }
+            position = from;
+            player.Load(clip.Path, Mpv.Mix(info), from);
             LoopRange();
             BuildTracks();
             PaintRuler();
             PaintTrim();
             Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = work == null;
             Find<Button>("Crop").IsEnabled = true;
-            ShowCrop();                                            // the player keeps its crop setting from the clip before
+            ShowCrop();
+            PaintEdited();                                            // the player keeps its crop setting from the clip before
             foreach (var each in waves) {
                 var wave = each;
                 Task.Run(() => Media.Peaks(clip.Path, wave.Track.Index, stop)).ContinueWith(p => { if (p.Status == TaskStatus.RanToCompletion) { wave.Peaks = p.Result; wave.InvalidateVisual(); } }, ui);
@@ -114,6 +128,7 @@ public partial class LibraryWindow {
     }
 
     void CloseEditor() {
+        if (rememberLater.IsEnabled) RememberEdits();
         if (work != null) work.Cancel();
         ResetCrop();
         reading.Cancel();
@@ -150,8 +165,31 @@ public partial class LibraryWindow {
     }
 
     const double Shortest = 0.5;
-    void MoveStart(double t) { if (info == null) return; from = Math.Max(0, Math.Min(to - Shortest, t)); SeekTo(from); PaintTrim(); }
-    void MoveEnd(double t) { if (info == null) return; to = Math.Min(info.Duration, Math.Max(from + Shortest, t)); SeekTo(to - 0.02); PaintTrim(); }
+    void MoveStart(double t) { if (info == null) return; from = Math.Max(0, Math.Min(to - Shortest, t)); SeekTo(from); PaintTrim(); EditsChanged(); }
+    void MoveEnd(double t) { if (info == null) return; to = Math.Min(info.Duration, Math.Max(from + Shortest, t)); SeekTo(to - 0.02); PaintTrim(); EditsChanged(); }
+
+    void EditsChanged() { if (info != null && open != null) { rememberLater.Stop(); rememberLater.Start(); } }
+    void RememberEdits() {
+        rememberLater.Stop();
+        if (open == null || info == null) return;
+        var edits = ClipEdits.Of(from, to, info.Duration, crop, info.Parts);
+        string lookBefore = open.Edits == null ? null : open.Edits.Look;
+        try { EditStore.Set(open.Path, edits); } catch (Exception e) { ShowResult("danger", "Your edit couldn't be remembered: " + e.Message); return; }
+        lock (open) {                                          // the same lock the picture maker holds
+            open.Edits = edits;
+            if ((edits == null ? null : edits.Look) != lookBefore) open.Thumb = null;  // its picture is made again when next shown
+        }
+        PaintEdited();
+    }
+    void PaintEdited() { Find<Button>("UndoEdits").Visibility = open != null && open.Edits != null ? Visibility.Visible : Visibility.Collapsed; }
+    void UndoEdits() {
+        if (open == null || !Confirm("Undo all edits?", "The trim, crop and sound go back to how the clip was recorded.", "Undo edits")) return;
+        rememberLater.Stop();
+        var clip = open;
+        try { EditStore.Set(clip.Path, null); } catch (Exception e) { ShowResult("danger", "That didn't work: " + e.Message); return; }
+        clip.Edits = null; clip.Thumb = null;
+        OpenClip(clip);
+    }
     double Wide { get { return Math.Max(1, Find<Canvas>("Trim").ActualWidth - 16); } }
     double TimeAt(double x) { return info == null ? 0 : Math.Max(0, Math.Min(info.Duration, (x - 8) / Wide * info.Duration)); }
     double XOf(double t) { return 8 + t / Math.Max(0.1, info.Duration) * Wide; }
@@ -215,7 +253,6 @@ public partial class LibraryWindow {
         var names = Find<StackPanel>("Mixer"); var lanes = Find<Canvas>("Waves");
         names.Children.Clear(); lanes.Children.Clear(); waves.Clear();
         foreach (var track in info.Parts) {
-            track.Volume = 1;
             var wave = new Wave { Track = track, Height = TrackRow };
             Canvas.SetTop(wave, RulerHeight + VideoRow + Gap + waves.Count * (TrackRow + Gap));
             waves.Add(wave);
@@ -233,7 +270,7 @@ public partial class LibraryWindow {
         System.Windows.Automation.AutomationProperties.SetName(open, track.Title + " volume");
 
         var mute = new Button { Style = StyleOf("ghost"), Content = popIcon, ToolTip = "Mute", Margin = new Thickness(0, 0, 8, 0) };
-        var slider = new Slider { Width = 160, Minimum = 0, Maximum = 2, Value = 1, SmallChange = 0.05, LargeChange = 0.1, VerticalAlignment = VerticalAlignment.Center };
+        var slider = new Slider { Width = 160, Minimum = 0, Maximum = 2, Value = track.Volume, SmallChange = 0.05, LargeChange = 0.1, VerticalAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(slider, track.Title + " volume");
         var value = Text("100%", "caption", "text"); value.Width = 44; value.TextAlignment = TextAlignment.Right; value.VerticalAlignment = VerticalAlignment.Center;
         var line = new StackPanel { Orientation = Orientation.Horizontal };
@@ -250,10 +287,11 @@ public partial class LibraryWindow {
             mute.ToolTip = track.Muted ? "Unmute" : "Mute";
             wave.InvalidateVisual();
         };
-        mute.Click += (s, e) => { track.Muted = !track.Muted; paint(); remix.Stop(); remix.Start(); };
+        paint();
+        mute.Click += (s, e) => { track.Muted = !track.Muted; paint(); remix.Stop(); remix.Start(); EditsChanged(); };
         slider.ValueChanged += (s, e) => {
             track.Volume = Math.Abs(slider.Value - 1) < 0.04 ? 1 : slider.Value;          // easy to get back to 100%
-            paint(); remix.Stop(); remix.Start();
+            paint(); remix.Stop(); remix.Start(); EditsChanged();
         };
         // Clicking the button while its popup is open closes the popup first; don't open it right back up.
         int closed = 0;
@@ -348,6 +386,7 @@ public partial class LibraryWindow {
         catch (Exception e) { problem = "Not deleted: " + e.Message; }
         if (problem != null && File.Exists(path)) { OpenClip(clip); ShowResult("danger", problem); return; }
         if (clip.Favorite) ClipStore.SetFavorite(clip, false);
+        try { EditStore.Set(path, null); } catch { }
         clips.RemoveAll(c => c.Path == path && !File.Exists(path));
         if (next == null) { ShowLibrary(); return; }
         ShowDrawerClips();
@@ -399,8 +438,9 @@ public partial class LibraryWindow {
         if (open == null) return;
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { ShowDrawer(true); e.Handled = true; return; }
         bool plain = Keyboard.Modifiers == ModifierKeys.None;
-        if (cropping && !(Keyboard.FocusedElement is TextBox) && plain &&
-            (e.Key == Key.Escape || e.Key == Key.C || e.Key == Key.Enter && !(Keyboard.FocusedElement is ButtonBase))) { EndCrop(e.Key != Key.Escape); e.Handled = true; return; }
+        // Esc always cancels a crop, even with Shift or Ctrl held; C and Enter keep it only on their own (Ctrl+C is copy).
+        if (cropping && !(Keyboard.FocusedElement is TextBox) &&
+            (e.Key == Key.Escape || plain && (e.Key == Key.C || e.Key == Key.Enter && !(Keyboard.FocusedElement is ButtonBase)))) { EndCrop(e.Key != Key.Escape); e.Handled = true; return; }
         if (DrawerOpen && e.Key == Key.Escape && Find<TextBox>("NameBox").Visibility != Visibility.Visible) { ShowDrawer(false); e.Handled = true; return; }
         if (Keyboard.FocusedElement is TextBox) return;
         bool slider = Keyboard.FocusedElement is Slider;

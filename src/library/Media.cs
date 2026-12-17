@@ -248,9 +248,12 @@ public static class Media {
     }
 
     // Returns the clip's length in seconds.
-    public static double Thumbnail(string source, string target) {
+    // An edited clip's picture starts at its trim and is cropped, padded to the cards' 16:9 with Lumen's surface-1.
+    public static double Thumbnail(string source, string target, double at = 0.5, Crop crop = null) {
         double length = 0;
-        Run("ffmpeg.exe", "-y -v info -nostdin -hide_banner -ss 0.5 -i " + Quote(source) + " -frames:v 1 -an -vf scale=480:-2 -q:v 4 -update 1 " + Quote(target), line => {
+        string look = crop == null ? "scale=480:-2" : string.Format(Inv, "crop={0}:{1}:{2}:{3},scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2:color=0x13181B",
+            crop.Width, crop.Height, crop.X, crop.Y);
+        Run("ffmpeg.exe", "-y -v info -nostdin -hide_banner -ss " + N(at) + " -i " + Quote(source) + " -frames:v 1 -an -vf " + look + " -q:v 4 -update 1 " + Quote(target), line => {
             int at = line.IndexOf("Duration: ");
             TimeSpan t;
             if (at >= 0 && length == 0 && TimeSpan.TryParse(line.Substring(at + 10, 11), Inv, out t)) length = t.TotalSeconds;

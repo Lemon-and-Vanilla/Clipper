@@ -76,7 +76,7 @@ public class DrawerItem : DockPanel {
         var badge = new Border { Background = LibraryWindow.Color("surface-1"), CornerRadius = new CornerRadius(2), Padding = new Thickness(4, 0, 4, 0), Margin = new Thickness(4), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = length, Visibility = Visibility.Collapsed };
         var frame = new Grid { Width = 112, Height = 63, ClipToBounds = true, Background = LibraryWindow.Color("surface-3"), Margin = new Thickness(0, 0, 12, 0) };
         frame.Children.Add(picture); frame.Children.Add(badge);
-        Thumbs.Show(clip, this, 224, b => picture.Source = b, () => { length.Text = LibraryWindow.Clock(clip.Seconds); badge.Visibility = Visibility.Visible; });
+        Thumbs.Show(clip, this, 224, b => picture.Source = b, () => { length.Text = LibraryWindow.Clock(clip.Length); badge.Visibility = Visibility.Visible; });
         var name = LibraryWindow.Text(clip.Named ? clip.Name : clip.Game, "label", "text"); name.TextTrimming = TextTrimming.CharacterEllipsis;
         var when = LibraryWindow.Text(clip.When, "caption"); when.TextTrimming = TextTrimming.CharacterEllipsis; when.Margin = new Thickness(0, 2, 0, 0);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };

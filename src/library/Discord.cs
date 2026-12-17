@@ -124,12 +124,17 @@ public static class Discord {
                     string link = Link;
                     if (link == null) throw new Exception("No Discord channel is set up. Add one in Settings.");
                     var info = Media.Read(path);
+                    var saved = EditStore.Get(path);                  // a clip already edited is sent as edited
+                    var edit = saved != null ? saved.ToEdit(info) : new Edit { End = info.Duration };
                     foreach (var t in info.Parts) {
                         t.Volume = settings.Get(t.Title == "Microphone" ? "volume_mic" : t.Title == "Voice chat" ? "volume_voice" : t.Title == "Everything else" ? "volume_other" : "volume_game", 1.0);
-                        t.Muted = t.Title == "Microphone" && !settings.Get("discord_send_mic", true) || t.Title == "Voice chat" && !settings.Get("discord_send_voice", true);
+                        t.Muted = false;
                     }
+                    if (saved != null && saved.HasSound) saved.ApplySound(info.Parts);     // only a clip whose sound was changed overrides Settings
+                    foreach (var t in info.Parts)                    // what Settings says never to send stays out either way
+                        if (t.Title == "Microphone" && !settings.Get("discord_send_mic", true) || t.Title == "Voice chat" && !settings.Get("discord_send_voice", true)) t.Muted = true;
                     string folder = SharedFolder(), name = Path.GetFileNameWithoutExtension(path), small = Path.Combine(folder, name + " (sent).mp4");
-                    Media.Export(path, small, info, new Edit { End = info.Duration }, true, settings.Get("discord_server_mb", 20.0), null, CancellationToken.None);
+                    Media.Export(path, small, info, edit, true, settings.Get("discord_server_mb", 20.0), null, CancellationToken.None);
                     try { Post(link, "", small, name + ".mp4", 1000000, null, CancellationToken.None); }
                     finally { try { File.Delete(small); } catch { } }
                 } finally { one.ReleaseMutex(); }
