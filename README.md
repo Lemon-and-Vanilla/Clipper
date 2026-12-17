@@ -30,6 +30,7 @@ Build output goes to `C:\Dev\build`, outside the repo.
 | Command | What it checks |
 |---|---|
 | `build.ps1` | Builds, then runs the quick tests |
+| `librarytests.exe <clip with five tracks> <work folder>` | Trimming, mixing and size fitting on a real clip |
 | `python tests/live.py` | Records a test game and inspects the clips |
 | `python tests/failures.py` | Crashes, freezes, blocked windows, missing drives |
 | `tests\LibraryUi.cs` (built as `libraryui.exe`) | The whole library window, on copies of clips, without touching the mouse or sound |

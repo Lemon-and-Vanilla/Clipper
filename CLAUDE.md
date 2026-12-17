@@ -29,7 +29,10 @@ Three programs:
 - **Build:** `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1`
   builds into `C:\Dev\build\app` (outside the repo) and runs the quick tests
   (`tests.exe`). It needs the C++ Build Tools, Ninja, and FFmpeg and mpv under
-  `C:\Dev\build\tools`. `-NoTests` skips the tests.
+  `C:\Dev\build\tools`. `-NoTests` skips the tests. If CMake says the source
+  "does not match the source used to generate cache" (the project folder moved),
+  delete `C:\Dev\build\cmake\CMakeCache.txt` and `C:\Dev\build\cmake\CMakeFiles`,
+  then build again.
 - **More tests** are listed in `README.md`. They run against `C:\Dev\build\app`,
   never the owner's installed copy. Every fix gets a test.
 - **The Python tests open windows and send input.** Only use the guarded helpers
