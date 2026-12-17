@@ -279,7 +279,7 @@ Every interface uses the Lumen design system: the library, settings, tray menu a
 | Clip editor | Timeline and clip list on `surface-1`. Each track has its own color: game blue, microphone amber, voice chat purple, everything else green. Volume uses the Lumen slider. |
 | Copy for Discord | The one primary (accent) button in the editor |
 | Game filter and sorting | Drop-down lists |
-| Tray menu and popup | Taskbar flyout: 320 px wide, `surface-1`, 8 px above the taskbar or in a screen corner |
+| Tray menu and popup | Taskbar flyout: 360 px wide, `surface-1`, 8 px above the taskbar or in a screen corner. The menu (redesigned 17 December 2026, option A of an audition): status, one Save button with the hotkey as a key cap, what to record as three side-by-side choices (Games, Monitor, Window) whose list opens in place, and Library, Folder, Settings and Quit as icons along the bottom. `agent.exe --menu-preview <folder>` draws its states to pictures without showing anything. |
 | Status | Always a colored dot plus a word, such as "Buffering" |
 
 Four adjustments for this app:

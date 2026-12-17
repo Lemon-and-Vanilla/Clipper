@@ -111,6 +111,10 @@ public:
         gp::Pen pen(color(argb), thick * s);
         g->DrawPath(&pen, &path);
     }
+    void bar(float x, float y, float width, float height, uint32_t argb) {          // square corners: hairlines
+        gp::SolidBrush brush(color(argb));
+        g->FillRectangle(&brush, box(x, y, width, height));
+    }
     void dot(float x, float y, float size, uint32_t argb) {
         gp::SolidBrush brush(color(argb));
         g->FillEllipse(&brush, box(x, y, size, size));
@@ -187,6 +191,7 @@ public:
             case Icon::Back: line({{15, 18}, {9, 12}, {15, 6}}); break;
             case Icon::Chevron: line({{9, 18}, {15, 12}, {9, 6}}); break;
             case Icon::Check: line({{20, 6}, {9, 17}, {4, 12}}); break;
+            case Icon::Warning: line({{12, 3}, {22, 20}, {2, 20}, {12, 3}}); line({{12, 9}, {12, 13}}); line({{12, 16.5f}, {12.01f, 16.5f}}); break;
             default: break;
         }
         g->Restore(state);
@@ -199,6 +204,18 @@ public:
         }
         fill(x, y, width, height, 6, lumen::surface_1);
         outline(x, y, width, height, 6, lumen::border);
+    }
+    // For checking the look: the drawing as a PNG.
+    bool save(const std::wstring& path) {
+        g->Flush();
+        UINT count = 0, bytes = 0;
+        gp::GetImageEncodersSize(&count, &bytes);
+        std::vector<BYTE> buffer(bytes);
+        auto* codecs = reinterpret_cast<gp::ImageCodecInfo*>(buffer.data());
+        gp::GetImageEncoders(count, bytes, codecs);
+        for (UINT i = 0; i < count; ++i)
+            if (wcscmp(codecs[i].MimeType, L"image/png") == 0) return image->Save(path.c_str(), &codecs[i].Clsid, nullptr) == gp::Ok;
+        return false;
     }
     void show(HWND window, POINT at, BYTE alpha) {
         g->Flush();
@@ -243,7 +260,8 @@ LRESULT CALLBACK noticeProc(HWND wnd, UINT m, WPARAM wp, LPARAM lp) {
 
 // ---------------------------------------------------------------- flyout
 
-constexpr float kWidth = 320, kPad = 16;
+constexpr float kWidth = 360, kPad = 16;
+struct Hit { RECT area; int row; };
 
 struct Flyout {
     HWND window = nullptr;
@@ -251,7 +269,6 @@ struct Flyout {
     FlyoutContent content;
     HMONITOR monitor = nullptr;
     POINT corner{};                                    // bottom right of the panel, in screen pixels
-    struct Hit { RECT area; int row; };
     std::vector<Hit> hits;
     int hover = -1;
     bool keyboard = false;                             // show the focus ring only for keyboard use
@@ -260,65 +277,161 @@ struct Flyout {
     double closedAt = 0;
 } g_fly;
 
-float rowHeight(const Row& r) { return r.kind == Row::Overline ? 30.f : r.kind == Row::Primary ? 48.f : 44.f; }
+// Lays out the menu and, when `draw` is set, draws it. Returns the panel's height. One function for both,
+// so the size it reserves is always the size it draws.
+float drawMenu(Canvas& c, const FlyoutContent& m, float x, float top, bool draw, int hover, bool keyboard, std::vector<Hit>* hits) {
+    const float s = c.s, inner = kWidth - kPad * 2, left = x + kPad;
+    float y = top + kPad;
+    auto hit = [&](float hx, float hy, float hw, float hh, int row) {
+        if (hits) hits->push_back({{LONG(hx * s), LONG(hy * s), LONG((hx + hw) * s), LONG((hy + hh) * s)}, row});
+    };
+    auto ring = [&](bool on, float rx, float ry, float rw, float rh, float r) { if (draw && on && keyboard) c.outline(rx - 2, ry - 2, rw + 4, rh + 4, r + 2, 0xFF597F88, 2); };
+
+    // The light, what it's doing, and what it's recording.
+    if (draw) {
+        const float brand = c.measure(m.title, Style::Caption) + 2;
+        c.dot(left, y + 5, 8, lightColor(m.light));
+        c.text(m.status, left + 16, y, inner - 16 - brand - 8, 18, Style::Label, lumen::text);
+        c.text(m.title, left + inner - brand, y, brand, 18, Style::Caption, lumen::text_subtle);
+        c.text(m.detail, left + 16, y + 20, inner - 16, 18, Style::Caption, lumen::text_muted);
+    }
+    y += 38 + 16;
+    if (!m.problem.empty()) {
+        const float h = c.paragraph(m.problem, 0, 0, inner - 52, Style::Label, 0, false) + 24;
+        if (draw) {
+            c.fill(left, y, inner, h, 4, lumen::surface_2);
+            c.icon(Icon::Warning, left + 12, y + 13, 16, lightColor(m.light == Light::Bad ? Light::Bad : Light::Warning));
+            c.paragraph(m.problem, left + 40, y + 12, inner - 52, Style::Label, lumen::text, true);
+        }
+        y += h + 16;
+    }
+
+    const auto& rows = m.rows;
+    auto run = [&](int from) { int n = 0; while (from + n < int(rows.size()) && rows[from + n].kind == rows[from].kind) ++n; return n; };
+    for (int i = 0; i < int(rows.size());) {
+        const Row& r = rows[i];
+        auto faded = [&](const Row& row, uint32_t argb) { return row.enabled ? argb : (argb & 0x00FFFFFF) | 0x66000000; };   // disabled = 40%
+        const bool hot = hover == i && r.enabled;
+        switch (r.kind) {
+            case Row::Overline:
+                if (draw) c.text(r.text, left, y, inner, 14, Style::Overline, lumen::text_subtle);
+                y += 14 + 8; ++i; break;
+            case Row::Hint:
+                if (draw) c.text(r.text, left, y, inner, 16, Style::Caption, lumen::text_subtle);
+                y += 16 + 8; ++i; break;
+            case Row::Primary: {
+                if (draw) {
+                    c.fill(left, y, inner, 44, 4, faded(r, hot ? lumen::accent_hover : lumen::accent));
+                    const float wide = c.measure(r.text, Style::Label), chip = r.value.empty() ? 0 : c.measure(r.value, Style::Caption) + 12;
+                    const float from = left + (inner - wide - (chip > 0 ? chip + 12 : 0)) / 2;
+                    c.text(r.text, from, y, wide + 4, 44, Style::Label, faded(r, lumen::on_accent));
+                    if (chip > 0) {                                 // the hotkey, as a key cap
+                        c.outline(from + wide + 12, y + 12, chip, 20, 2, faded(r, (lumen::on_accent & 0x00FFFFFF) | 0x59000000));
+                        c.text(r.value, from + wide + 12, y + 12, chip, 20, Style::Caption, faded(r, lumen::on_accent), gp::StringAlignmentCenter);
+                    }
+                }
+                ring(hot, left, y, inner, 44, 4);
+                if (r.enabled) hit(left, y, inner, 44, i);
+                y += 44 + 16; ++i; break;
+            }
+            case Row::Segment: {
+                const int n = run(i);
+                const float cell = (inner - 8 - 4.f * (n - 1)) / n;
+                if (draw) c.fill(left, y, inner, 40, 4, lumen::surface_2);
+                for (int k = 0; k < n; ++k) {
+                    const Row& g = rows[i + k];
+                    const bool on = g.selected, over = hover == i + k;
+                    const float cx = left + 4 + k * (cell + 4);
+                    if (draw) {
+                        if (on) c.fill(cx, y + 4, cell, 32, 2, lumen::accent_soft);
+                        else if (over) c.fill(cx, y + 4, cell, 32, 2, lumen::surface_3);
+                        const float wide = c.measure(g.text, Style::Label), from = cx + (cell - 22 - wide) / 2;
+                        const uint32_t ink = on || over ? lumen::text : lumen::text_muted;
+                        c.icon(g.icon, from, y + 12, 16, ink);
+                        c.text(g.text, from + 22, y + 4, wide + 4, 32, Style::Label, ink);
+                    }
+                    ring(over, cx, y + 4, cell, 32, 2);
+                    hit(cx, y + 4, cell, 32, i + k);
+                }
+                y += 40 + 8; i += n; break;
+            }
+            case Row::Choice: {
+                const int n = run(i);
+                const float h = 8 + 36.f * n;
+                if (draw) c.fill(left, y, inner, h, 4, lumen::surface_2);
+                for (int k = 0; k < n; ++k) {
+                    const Row& o = rows[i + k];
+                    const bool over = hover == i + k;
+                    const float rx = left + 4, ry = y + 4 + 36.f * k, rw = inner - 8;
+                    if (draw) {
+                        if (o.selected) c.fill(rx, ry, rw, 36, 2, lumen::accent_soft);
+                        if (over) c.fill(rx, ry, rw, 36, 2, lumen::surface_3);
+                        if (o.icon != Icon::None) c.icon(o.icon, rx + 8, ry + 10, 16, lumen::text_muted);
+                        const float textLeft = rx + (o.icon == Icon::None ? 8 : 32);
+                        const float side = o.value.empty() ? 0 : min(120.f, c.measure(o.value, Style::Caption) + 4);
+                        const float right = rx + rw - 8 - (o.selected ? 24 : 0);
+                        c.text(o.text, textLeft, ry, right - textLeft - (side > 0 ? side + 8 : 0), 36, Style::Body, lumen::text);
+                        if (side > 0) c.text(o.value, right - side, ry, side, 36, Style::Caption, over ? lumen::text_muted : lumen::text_subtle, gp::StringAlignmentFar);
+                        if (o.selected) c.icon(Icon::Check, rx + rw - 24, ry + 10, 16, lumen::text);
+                    }
+                    ring(over, rx, ry, rw, 36, 2);
+                    hit(rx, ry, rw, 36, i + k);
+                }
+                y += h + 8; i += n; break;
+            }
+            case Row::Tool: {
+                const int n = run(i);
+                y += 8;                                    // a full gap above the divider
+                if (draw) c.bar(x, y, kWidth, 1, lumen::border);
+                y += 1 + 8;
+                const float cell = (kWidth - 16 - 4.f * (n - 1)) / n;
+                for (int k = 0; k < n; ++k) {
+                    const Row& t = rows[i + k];
+                    const bool over = hover == i + k;
+                    const float cx = x + 8 + k * (cell + 4);
+                    if (draw) {
+                        if (over) c.fill(cx, y, cell, 52, 4, lumen::surface_2);
+                        const uint32_t ink = over ? lumen::text : lumen::text_muted;
+                        c.icon(t.icon, cx + (cell - 20) / 2, y + 8, 20, ink);
+                        c.text(t.text, cx, y + 30, cell, 16, Style::Caption, ink, gp::StringAlignmentCenter);
+                    }
+                    ring(over, cx, y, cell, 52, 4);
+                    hit(cx, y, cell, 52, i + k);
+                }
+                y += 52; i += n; break;
+            }
+            default: {                                     // a plain row
+                const float rx = x + 8, rw = kWidth - 16;
+                if (draw) {
+                    if (r.selected) c.fill(rx, y, rw, 44, 4, lumen::accent_soft);
+                    if (hot) c.fill(rx, y, rw, 44, 4, lumen::surface_2);
+                    c.icon(r.icon, rx + 8, y + 12, 20, faded(r, lumen::text_muted));
+                    const float textLeft = rx + (r.icon == Icon::None ? 8 : 40);
+                    const float side = r.value.empty() ? 0 : min(140.f, c.measure(r.value, Style::Caption) + 4);
+                    const float right = rx + rw - 8 - (r.selected ? 24 : 0);
+                    c.text(r.text, textLeft, y, right - textLeft - (side > 0 ? side + 8 : 0), 44, Style::Body, faded(r, lumen::text));
+                    if (side > 0) c.text(r.value, right - side, y, side, 44, Style::Caption, faded(r, hot ? lumen::text_muted : lumen::text_subtle), gp::StringAlignmentFar);
+                    if (r.selected) c.icon(Icon::Check, rx + rw - 28, y + 14, 16, lumen::text);
+                }
+                ring(hot, rx, y, rw, 44, 4);
+                if (r.enabled) hit(rx, y, rw, 44, i);
+                y += 44; ++i; break;
+            }
+        }
+    }
+    return y + 8 - top;
+}
 
 void paintFlyout() {
     auto& f = g_fly;
     const float s = scaleOf(f.monitor);
     Canvas measure(4, 4, s);
-    const auto& c = f.content;
-    const float inner = kWidth - kPad * 2;
-    const float problem = c.problem.empty() ? 0 : measure.paragraph(c.problem, 0, 0, inner, Style::Caption, 0, false) + 8;
-    float height = kPad + 24 + 12 + 20 + 4 + 20 + problem + 12;
-    for (auto& r : c.rows) height += rowHeight(r);
-    height += kPad - 8;
-
+    const float height = drawMenu(measure, f.content, 0, 0, false, -1, false, nullptr);
     const int w = int((kWidth + kShadow * 2) * s), h = int((height + kShadow * 2) * s);
     Canvas canvas(w, h, s);
-    const float x = kShadow, top = kShadow;
-    canvas.panel(x, top, kWidth, height);
-    float y = top + kPad;
-    canvas.text(c.title, x + kPad, y, inner, 24, Style::Title, lumen::text);
-    y += 24 + 12;
-    canvas.dot(x + kPad, y + 6, 8, lightColor(c.light));
-    canvas.text(c.status, x + kPad + 16, y, inner - 16, 20, Style::Label, lumen::text);
-    y += 24;
-    canvas.text(c.detail, x + kPad, y, inner, 20, Style::Body, lumen::text_muted);
-    y += 20;
-    if (problem > 0) { canvas.paragraph(c.problem, x + kPad, y + 8, inner, Style::Caption, lumen::text_muted, true); y += problem; }
-    y += 12;
-
+    canvas.panel(kShadow, kShadow, kWidth, height);
     f.hits.clear();
-    for (int i = 0; i < int(c.rows.size()); ++i) {
-        const Row& r = c.rows[i];
-        const bool hot = f.hover == i && r.enabled;
-        auto faded = [&](uint32_t argb) { return r.enabled ? argb : (argb & 0x00FFFFFF) | 0x66000000; };   // disabled = 40%
-        if (r.kind == Row::Overline) {
-            canvas.text(r.text, x + kPad, y + 10, inner, 14, Style::Overline, lumen::text_subtle);
-        } else if (r.kind == Row::Primary) {
-            canvas.fill(x + kPad, y, inner, 36, 4, faded(hot ? lumen::accent_hover : lumen::accent));
-            const float wide = canvas.measure(r.text, Style::Label), side = canvas.measure(r.value, Style::Caption);
-            const float left = x + kPad + (inner - wide - (r.value.empty() ? 0 : side + 12)) / 2;
-            canvas.text(r.text, left, y, wide + 4, 36, Style::Label, faded(lumen::on_accent));
-            canvas.text(r.value, left + wide + 12, y, side + 4, 36, Style::Caption, faded(lumen::on_accent));
-            if (hot && f.keyboard) canvas.outline(x + kPad - 4, y - 4, inner + 8, 44, 6, 0xFF597F88, 2);
-        } else {
-            const float rx = x + 8, rw = kWidth - 16;
-            if (r.selected) canvas.fill(rx, y, rw, 44, 4, lumen::accent_soft);
-            if (hot) canvas.fill(rx, y, rw, 44, 4, lumen::surface_2);
-            canvas.icon(r.icon, rx + 8, y + 12, 20, faded(lumen::text_muted));
-            const float textLeft = rx + (r.icon == Icon::None ? 8 : 40);
-            const float side = r.value.empty() ? 0 : min(140.f, canvas.measure(r.value, Style::Caption) + 4);
-            const float right = rx + rw - 8 - (r.selected ? 24 : 0);
-            canvas.text(r.text, textLeft, y, right - textLeft - (side > 0 ? side + 8 : 0), 44, Style::Body, faded(lumen::text));
-            if (side > 0) canvas.text(r.value, right - side, y, side, 44, Style::Caption, faded(hot ? lumen::text_muted : lumen::text_subtle), gp::StringAlignmentFar);
-            if (r.selected) canvas.icon(Icon::Check, rx + rw - 28, y + 14, 16, lumen::text);
-            if (hot && f.keyboard) canvas.outline(rx, y, rw, 44, 4, 0xFF597F88, 2);
-        }
-        if (r.kind != Row::Overline && r.enabled)
-            f.hits.push_back({{LONG((x + 8) * s), LONG(y * s), LONG((x + kWidth - 8) * s), LONG((y + rowHeight(r)) * s)}, i});
-        y += rowHeight(r);
-    }
+    drawMenu(canvas, f.content, kShadow, kShadow, true, f.hover, f.keyboard, &f.hits);
 
     double t = 1;
     if (f.animate) {
@@ -336,7 +449,16 @@ void runRow(int index) {
     if (!row.enabled || row.kind == Row::Overline) return;
     if (!row.staysOpen) closeFlyout();
     if (row.action) row.action();
-    if (row.staysOpen) { g_fly.hover = -1; refreshFlyout(); }
+    if (row.staysOpen) {
+        refreshFlyout();
+        // From the keyboard, carry on into the list that just opened (or stay put); the mouse needs no help.
+        auto& f = g_fly;
+        int next = f.keyboard ? index : -1;
+        if (f.keyboard)
+            for (int i = 0; i < int(f.content.rows.size()); ++i) if (f.content.rows[i].kind == Row::Choice) { next = i; break; }
+        f.hover = next;
+        paintFlyout();
+    }
 }
 
 int rowAt(LPARAM lp) {
@@ -362,7 +484,8 @@ LRESULT CALLBACK flyoutProc(HWND wnd, UINT m, WPARAM wp, LPARAM lp) {
         case WM_KEYDOWN: {
             if (wp == VK_ESCAPE) { closeFlyout(); return 0; }
             if (wp == VK_RETURN || wp == VK_SPACE) { runRow(f.hover); return 0; }
-            const int step = wp == VK_DOWN || (wp == VK_TAB && GetKeyState(VK_SHIFT) >= 0) ? 1 : wp == VK_UP || wp == VK_TAB ? -1 : 0;
+            // Every control in reading order: down and right go forward, up and left go back.
+            const int step = wp == VK_DOWN || wp == VK_RIGHT || (wp == VK_TAB && GetKeyState(VK_SHIFT) >= 0) ? 1 : wp == VK_UP || wp == VK_LEFT || wp == VK_TAB ? -1 : 0;
             if (!step || f.hits.empty()) return 0;
             int at = step > 0 ? -1 : int(f.hits.size());
             for (int i = 0; i < int(f.hits.size()); ++i) if (f.hits[i].row == f.hover) at = i;
@@ -485,8 +608,10 @@ void openFlyout(POINT anchor, std::function<FlyoutContent()> content, bool anima
 
 void refreshFlyout() {
     if (!flyoutOpen() || !g_fly.source) return;
+    const size_t before = g_fly.content.rows.size();
     g_fly.content = g_fly.source();
-    if (g_fly.hover >= int(g_fly.content.rows.size())) g_fly.hover = -1;
+    // Rows came or went (a window opened, the status changed): the old position may now be another control.
+    if (g_fly.content.rows.size() != before || g_fly.hover >= int(g_fly.content.rows.size())) g_fly.hover = -1;
     paintFlyout();
 }
 
@@ -498,3 +623,14 @@ void closeFlyout() {
 }
 
 bool flyoutOpen() { return IsWindowVisible(g_fly.window); }
+
+float flyoutPicture(const FlyoutContent& content, const std::wstring& path, float scale) {
+    Canvas measure(4, 4, scale);
+    const float height = drawMenu(measure, content, 0, 0, false, -1, false, nullptr);
+    Canvas canvas(int((kWidth + kShadow * 2) * scale), int((height + kShadow * 2) * scale), scale);
+    canvas.bar(0, 0, kWidth + kShadow * 2, height + kShadow * 2, lumen::bg);          // what's behind it, so the picture reads
+    canvas.panel(kShadow, kShadow, kWidth, height);
+    drawMenu(canvas, content, kShadow, kShadow, true, -1, false, nullptr);
+    canvas.save(path);
+    return height;
+}

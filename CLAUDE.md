@@ -56,4 +56,7 @@ Three programs:
   `cmake_lumen.cmake`, never typed by hand.
 - **Stop only programs you started**, by process id. The owner's agent is usually
   running from the installed copy.
+- **Starting `agent.exe` while the owner's copy runs opens the owner's menu** (a
+  second copy hands over to the first). Use `CLIPPER_TEST_NAME` for a test copy, and
+  `agent.exe --menu-preview <folder>` to see the tray menu as pictures.
 - `.ps1` files keep CRLF line endings, and so do `.cmd` files (see `.gitattributes`).

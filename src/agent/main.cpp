@@ -11,6 +11,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 
 #include <shellapi.h>
@@ -62,7 +63,8 @@ struct App {
     std::wstring maybeGame, maybeName;                 // fullscreen app we aren't sure about
     double maybeSince = 0;
     std::vector<std::wstring> asked;                   // asked about once, so never again until the next start
-    bool choosing = false, hotkeyOk = false;
+    enum class Picking { None, Monitor, Window } picking = Picking::None;     // which list the menu has open
+    bool hotkeyOk = false;
     Light shownLight = Light(-1);
     std::wstring shownTip, shownTitle;
     std::vector<uint8_t> goodSound, badSound;
@@ -555,55 +557,128 @@ std::vector<OpenWindow> openWindows() {
 
 std::wstring withoutExe(std::wstring n) { if (n.size() > 4 && _wcsicmp(n.c_str() + n.size() - 4, L".exe") == 0) n.resize(n.size() - 4); return n; }
 
+std::optional<State> g_preview;                                        // --menu-preview: a made-up status
+
+// Option A of the 2026-12 redesign: the status, one Save button, what to record as three side-by-side
+// choices with its list opening in place, and the rest as icons along the bottom.
 FlyoutContent menu() {
-    const State s = state();
+    const State s = g_preview ? *g_preview : state();
     FlyoutContent c{APP_NAME, s.light, s.word, s.detail, s.problem, {}};
     auto add = [&](Row r) { c.rows.push_back(std::move(r)); };
-    auto item = [](Icon icon, std::wstring text, std::wstring value, bool selected, std::function<void()> action, bool stays = false) {
-        return Row{Row::Item, icon, std::move(text), std::move(value), selected, true, std::move(action), stays};
+    auto row = [](Row::Kind kind, Icon icon, std::wstring text, std::wstring value, bool selected, std::function<void()> action, bool stays) {
+        return Row{kind, icon, std::move(text), std::move(value), selected, true, std::move(action), stays};
     };
-    if (app.choosing) {
-        add(item(Icon::Back, L"Back", L"", false, [] { app.choosing = false; }, true));
-        add({Row::Overline, Icon::None, L"CHOOSE A WINDOW"});
-        for (auto& w : openWindows())
-            add(item(Icon::Window, w.title, L"", app.manual.kind == Target::Window && app.manual.window == w.window, [w] {
-                app.manual = {Target::Window, w.window, w.process, 0, withoutExe(w.exe), w.exe};
-                setTarget(app.manual);
-            }));
-        return c;
-    }
+    using P = App::Picking;
     Row saveRow{Row::Primary, Icon::None, L"Save last " + std::to_wstring(app.settings.clipSeconds) + L" s", hotkeyLabel()};
-    saveRow.enabled = app.recorder && app.ready;
+    saveRow.enabled = g_preview || (app.recorder && app.ready);
     saveRow.action = save;
     add(saveRow);
 
+    // What to record. The segment shows the list being picked from, else what is being recorded.
+    // The monitors and windows to offer: made-up ones in a preview, so pictures never hold what's on this desktop.
+    struct Screen { std::wstring name, size; };
+    std::vector<Screen> screens;
+    if (g_preview) screens = {{L"Main monitor", L"2560×1080"}, {L"Monitor 2", L"1920×1080"}};
+    else {
+        const auto all = monitors();
+        for (size_t i = 0; i < all.size(); ++i) {
+            MONITORINFO info{sizeof info};
+            GetMonitorInfoW(all[i], &info);
+            screens.push_back({all.size() == 1 ? L"Whole monitor" : info.dwFlags & MONITORINFOF_PRIMARY ? L"Main monitor" : L"Monitor " + std::to_wstring(i + 1),
+                               std::to_wstring(info.rcMonitor.right - info.rcMonitor.left) + L"×" + std::to_wstring(info.rcMonitor.bottom - info.rcMonitor.top)});
+        }
+    }
+    const P shown = app.picking != P::None ? app.picking
+                  : app.manual.kind == Target::Monitor ? P::Monitor : app.manual.kind == Target::Window ? P::Window : P::None;
     add({Row::Overline, Icon::None, L"RECORD"});
-    add(item(Icon::Gamepad, L"Games, automatically", L"", app.manual.kind == Target::None, [] {
+    add(row(Row::Segment, Icon::Gamepad, L"Games", L"", shown == P::None, [] {
+        app.picking = P::None;
         if (app.manual.kind != Target::None) { app.manual = {}; setTarget({}); }
         if (!app.settings.autoStart) { app.settings.autoStart = true; app.settings.save(); }
-    }));
-    const auto all = monitors();
-    for (int i = 0; i < int(all.size()); ++i) {
-        MONITORINFO info{sizeof info};
-        GetMonitorInfoW(all[i], &info);
-        const auto size = std::to_wstring(info.rcMonitor.right - info.rcMonitor.left) + L"×" + std::to_wstring(info.rcMonitor.bottom - info.rcMonitor.top);
-        add(item(Icon::Monitor, all.size() == 1 ? L"Whole monitor" : info.dwFlags & MONITORINFOF_PRIMARY ? L"Main monitor" : L"Monitor " + std::to_wstring(i + 1), size,
-                 app.manual.kind == Target::Monitor && app.manual.monitor == i, [i] { app.manual = {Target::Monitor, nullptr, 0, i, L"Desktop", L""}; setTarget(app.manual); }));
-    }
-    add(item(Icon::Window, L"One window", app.manual.kind == Target::Window ? app.manual.name : L"", app.manual.kind == Target::Window, [] { app.choosing = true; }, true));
-    if (!app.maybeGame.empty() && !listHas(app.settings.alwaysGames, app.maybeGame))
-        add(item(Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.alwaysGames.push_back(exe); app.settings.save(); }));
+    }, true));
+    add(row(Row::Segment, Icon::Monitor, L"Monitor", L"", shown == P::Monitor, [n = screens.size()] {
+        app.picking = P::Monitor;
+        if (n == 1) { app.picking = P::None; app.manual = {Target::Monitor, nullptr, 0, 0, L"Desktop", L""}; setTarget(app.manual); }
+    }, true));
+    add(row(Row::Segment, Icon::Window, L"Window", L"", shown == P::Window, [] { app.picking = P::Window; }, true));
 
-    add({Row::Overline, Icon::None, L"CLIPS"});
-    add(item(Icon::Film, L"Library", L"", false, [] { openLibrary(); }));
-    add(item(Icon::Folder, L"Open folder", L"", false, [] { openClips(); }));
-    add(item(Icon::Settings, L"Settings", L"", false, [] { openLibrary(L"--settings"); }));
-    add(item(Icon::Power, L"Quit", L"", false, [] { DestroyWindow(app.window); }));
+    if (shown == P::None)
+        add({Row::Hint, Icon::None, app.settings.autoStart ? L"Starts by itself when a game opens." : L"Pick Games to record games again."});
+    if (shown == P::Monitor)
+        for (int i = 0; i < int(screens.size()); ++i) {
+            add(row(Row::Choice, Icon::None, screens[i].name, screens[i].size,
+                    app.manual.kind == Target::Monitor && app.manual.monitor == i,
+                    [i] { app.picking = P::None; app.manual = {Target::Monitor, nullptr, 0, i, L"Desktop", L""}; setTarget(app.manual); }, false));
+        }
+    if (shown == P::Window) {
+        auto windows = g_preview ? std::vector<OpenWindow>{{nullptr, 0, L"Roblox", L"RobloxPlayerBeta.exe"}, {nullptr, 0, L"#general | Friends - Discord", L"Discord.exe"},
+                                                           {nullptr, 0, L"Minecraft 1.21", L"javaw.exe"}, {nullptr, 0, L"Spotify Premium", L"Spotify.exe"}}
+                                 : openWindows();
+        // The window being recorded is always offered, even past the first eight.
+        if (app.manual.kind == Target::Window && app.manual.window && IsWindow(app.manual.window) &&
+            std::none_of(windows.begin(), windows.end(), [](const OpenWindow& w) { return w.window == app.manual.window; }))
+            windows.insert(windows.begin(), {app.manual.window, app.manual.process, windowText(app.manual.window), app.manual.exe});
+        if (windows.empty()) add({Row::Hint, Icon::None, L"No windows are open to record."});
+        for (auto& w : windows)
+            add(row(Row::Choice, Icon::None, w.title, L"", app.manual.kind == Target::Window && app.manual.window == w.window, [w] {
+                app.picking = P::None;
+                app.manual = {Target::Window, w.window, w.process, 0, withoutExe(w.exe), w.exe};
+                setTarget(app.manual);
+            }, false));
+    }
+    if (!app.maybeGame.empty() && !listHas(app.settings.alwaysGames, app.maybeGame)) {
+        add({Row::Hint, Icon::None, L"Not sure this is a game:"});
+        add(row(Row::Choice, Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.alwaysGames.push_back(exe); app.settings.save(); }, false));
+    }
+
+    add(row(Row::Tool, Icon::Film, L"Library", L"", false, [] { openLibrary(); }, false));
+    add(row(Row::Tool, Icon::Folder, L"Folder", L"", false, [] { openClips(); }, false));
+    add(row(Row::Tool, Icon::Settings, L"Settings", L"", false, [] { openLibrary(L"--settings"); }, false));
+    add(row(Row::Tool, Icon::Power, L"Quit", L"", false, [] { DestroyWindow(app.window); }, false));
     return c;
 }
 
+// Draws the menu in a few states into PNGs, for checking its look without opening it on the desktop.
+int menuPreview(std::wstring folder) {
+    while (!folder.empty() && (folder.back() == L' ' || folder.back() == L'"')) folder.pop_back();
+    while (!folder.empty() && (folder.front() == L' ' || folder.front() == L'"')) folder.erase(folder.begin());
+    std::error_code e;
+    if (folder.empty() || (std::filesystem::create_directories(folder, e), !std::filesystem::is_directory(folder, e))) return 1;
+    app.settings.clipSeconds = 30;
+    app.settings.hotkey = L"Alt+S";
+    app.settings.autoStart = true;
+    const State recording{Light::Good, L"Buffering", L"Roblox · last 30 s", L""};
+    struct Shot { const wchar_t* name; State state; App::Picking picking; Target manual; std::wstring maybe; };
+    const Shot shots[] = {
+        {L"1-games", recording, App::Picking::None, {}, L""},
+        {L"2-problem", {Light::Warning, L"Buffering", L"Roblox · last 30 s", L"Your microphone has been silent for a while. Check that it isn't muted."}, App::Picking::None, {}, L""},
+        {L"3-monitors", recording, App::Picking::Monitor, {}, L""},
+        {L"4-windows", recording, App::Picking::Window, {}, L""},
+        {L"5-recording-monitor", {Light::Good, L"Buffering", L"Desktop · last 30 s", L""}, App::Picking::None, {Target::Monitor, nullptr, 0, 0, L"Desktop", L""}, L""},
+        {L"6-idle-maybe-game", {Light::Idle, L"Idle", L"Waiting for a game", L""}, App::Picking::None, {}, L"Minecraft"},
+        {L"7-failing", {Light::Bad, L"Not recording", L"Roblox", L"Recording keeps failing: the graphics driver stopped answering. Trying again."}, App::Picking::None, {}, L""},
+    };
+    std::string report;
+    for (auto& shot : shots) {
+        g_preview = shot.state;
+        app.picking = shot.picking;
+        app.manual = shot.manual;
+        app.maybeGame = shot.maybe.empty() ? L"" : shot.maybe + L".exe";
+        app.maybeName = shot.maybe;
+        const auto content = menu();
+        for (float scale : {1.f, 1.5f}) {
+            const auto path = folder + L"\\" + shot.name + (scale > 1 ? L"@150.png" : L".png");
+            const float height = flyoutPicture(content, path, scale);
+            if (scale == 1) report += winrt::to_string(shot.name) + " " + std::to_string(int(height)) + "\n";
+        }
+    }
+    FILE* out = _wfopen((folder + L"\\heights.txt").c_str(), L"w");
+    if (out) { fputs(report.c_str(), out); fclose(out); }
+    return 0;
+}
+
 void showMenu(POINT at) {
-    app.choosing = false;
+    app.picking = App::Picking::None;
     openFlyout(at, menu, app.target.kind != Target::Game);             // no animation while a game runs
 }
 
@@ -644,6 +719,14 @@ LRESULT CALLBACK windowProc(HWND wnd, UINT m, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    // Before the single-copy check: a preview must never reach the running copy (it would open its menu).
+    if (const wchar_t* at = wcsstr(arguments, L"--menu-preview")) {    // draws the menu to files and ends; shows nothing
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        uiStart(instance);
+        const int done = menuPreview(at + 14);
+        uiStop();
+        return done;
+    }
     wchar_t test[32]{};                                                // tests run a second copy next to the real one
     GetEnvironmentVariableW(L"CLIPPER_TEST_NAME", test, 32);
     const std::wstring className = std::wstring(L"ClipperAgent") + test;

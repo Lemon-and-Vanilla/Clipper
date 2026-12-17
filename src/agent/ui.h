@@ -18,10 +18,12 @@ HICON trayIcon(Light light);                          // caller destroys it
 struct Notice { Light light = Light::Good; std::wstring title, text; int ms = 0; };       // ms 0 = the usual time
 void showNotice(const Notice& notice, HMONITOR monitor, std::function<void()> onClick = {});
 
-enum class Icon { None, Film, Folder, Monitor, Window, Settings, Power, Gamepad, Back, Check, Chevron };
+enum class Icon { None, Film, Folder, Monitor, Window, Settings, Power, Gamepad, Back, Check, Chevron, Warning };
 
+// The menu, top to bottom. Rows of the same kind next to each other are drawn as one group:
+// Segment rows side by side in one track, Choice rows in one box, Tool rows across the bottom.
 struct Row {
-    enum Kind { Item, Overline, Primary } kind = Item;
+    enum Kind { Item, Overline, Primary, Segment, Hint, Choice, Tool } kind = Item;
     Icon icon = Icon::None;
     std::wstring text, value;                          // value is shown on the right
     bool selected = false, enabled = true;
@@ -36,6 +38,8 @@ struct FlyoutContent {
 };
 // `content` is asked again whenever the flyout needs refreshing.
 void openFlyout(POINT anchor, std::function<FlyoutContent()> content, bool animate);
+// Draws the menu into a PNG without showing anything, for checking its look. Returns its height in Lumen pixels.
+float flyoutPicture(const FlyoutContent& content, const std::wstring& path, float scale);
 void refreshFlyout();
 void closeFlyout();
 bool flyoutOpen();
