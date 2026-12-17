@@ -86,10 +86,19 @@
           <TextBox x:Name="NameBox" Visibility="Collapsed" Margin="4,0"/>
         </Grid>
       </DockPanel>
-      <Border x:Name="PlayerHost" Grid.Row="1" Background="{StaticResource surface-1}"/>
+      <Grid Grid.Row="1">
+        <Border x:Name="PlayerHost" Background="{StaticResource surface-1}"/>
+        <!-- Crop mode: the video player can't be drawn over, so a still frame stands in for it while the box is moved -->
+        <Canvas x:Name="CropLayer" Background="{StaticResource surface-1}" ClipToBounds="True" Visibility="Collapsed" Cursor="Cross"/>
+      </Grid>
       <DockPanel Grid.Row="2" Margin="0,12,0,12">
         <Button x:Name="Play" Style="{StaticResource secondary}" Width="44" Padding="0" ToolTip="Play or pause (Space)"><Path x:Name="PlayIcon" Data="{StaticResource i-play}" Style="{StaticResource icon}" Stroke="{StaticResource text}"/></Button>
         <TextBlock x:Name="Position" Style="{StaticResource caption}" VerticalAlignment="Center" Margin="12,0,16,0"/>
+        <Button x:Name="Crop" Style="{StaticResource secondary}" ToolTip="Crop the picture (C)" AutomationProperties.Name="Crop">
+          <StackPanel Orientation="Horizontal"><Path Data="{StaticResource i-crop}" Style="{StaticResource icon}" Stroke="{StaticResource text}"/><TextBlock x:Name="CropText" Text="Crop" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
+        </Button>
+        <Button x:Name="CropReset" Style="{StaticResource secondary}" Content="Reset" ToolTip="Keep the whole picture" Margin="8,0,0,0" Visibility="Collapsed"/>
+        <Button x:Name="CropDone" Style="{StaticResource primary}" Content="Done" ToolTip="Back to the video (Enter)" Margin="8,0,16,0" Visibility="Collapsed"/>
         <Button x:Name="CopyDiscord" DockPanel.Dock="Right" Style="{StaticResource primary}" Content="Copy for Discord"/>
         <Button x:Name="SaveCopy" DockPanel.Dock="Right" Style="{StaticResource secondary}" Content="Save copy" ToolTip="Saves your edit as a new clip. The original stays as it is." Margin="0,0,8,0"/>
         <Button x:Name="SendDiscord" DockPanel.Dock="Right" Style="{StaticResource secondary}" Content="Send to channel" ToolTip="Posts this clip in your Discord channel" Margin="0,0,8,0" Visibility="Collapsed"/>

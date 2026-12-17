@@ -138,6 +138,39 @@ public partial class LibraryWindow {
         using (var f = File.Create(Path.Combine(pictures, "4-volume.png"))) png.Save(f);
         pop.IsOpen = false;
 
+        // Crop: a still frame with a box. Drag a side, a corner and the middle the same way the mouse would.
+        StartCrop();
+        Ok("crop shows a still frame in place of the video", await Until(() => stillsShown > 0) && Find<Border>("PlayerHost").Visibility == Visibility.Hidden && Find<Canvas>("CropLayer").Visibility == Visibility.Visible);
+        await Picture("3b-crop-whole");
+        Action<string, double, double> drag = (grip, dx, dy) => { startX = boxX; startY = boxY; startW = boxW; startH = boxH; DragGrip(grip, dx, dy); };
+        drag("right", -info.Width / 4.0, 0);
+        Ok("dragging a side", boxX == 0 && Math.Abs(boxW - info.Width * 0.75) < 1 && boxH == info.Height, boxW + " wide");
+        drag("top-left", 200, 100);
+        Ok("dragging a corner", boxX == 200 && boxY == 100 && Math.Abs(boxW - (info.Width * 0.75 - 200)) < 1 && boxH == info.Height - 100);
+        double kept = boxW;
+        drag("move", -5000, 9000);
+        Ok("moving stays inside the picture", boxX == 0 && boxY == 100 && boxW == kept);
+        drag("left", 5000, 0);
+        Ok("a side can't pass the other side", boxW == Crop.Smallest);
+        DrawBox(info.Width - 10, info.Height - 10, info.Width - 1000, info.Height - 1000);
+        Ok("drawing a new box, from any corner", boxX == info.Width - 1000 && boxY == info.Height - 1000 && boxW == 990, boxX + "," + boxY + " " + boxW + "x" + boxH);
+        DrawBox(30, 30, 0, 0);
+        Ok("a tiny box drawn toward the picture's corner stays inside it", boxX == 0 && boxY == 0 && boxW == Crop.Smallest && boxH == Crop.Smallest, boxX + "," + boxY + " " + boxW + "x" + boxH);
+        DrawBox(info.Width - 10, info.Height - 10, info.Width - 1000, info.Height - 1000);
+        FitPicture();
+        Ok("the corner handle sits on the box's corner", Math.Abs(Canvas.GetLeft(grips["bottom-right"]) + Grip / 2 - (pictureX + (boxX + boxW) * pictureScale)) < 1);
+        int stills = stillsShown; SeekTo(position + 2);
+        Ok("moving in time shows that moment", await Until(() => stillsShown > stills));
+        Tap(Find<Canvas>("CropLayer"), System.Windows.Input.Key.Escape);
+        Ok("Esc puts the crop back as it was", !cropping && crop == null && Find<Border>("PlayerHost").Visibility == Visibility.Visible && Shown("CropText") == "Crop");
+        Press("Crop"); await Until(() => stillsShown > stills + 1);
+        drag("left", info.Width / 2.0 - info.Height / 2.0, 0); drag("right", -(info.Width / 2.0 - info.Height / 2.0), 0);
+        await Picture("3c-crop-square");
+        Press("CropDone");
+        var square = crop;
+        Ok("Done keeps the crop", !cropping && square != null && square.Width == square.Height && Shown("CropText") == square.ToString() && Find<Border>("PlayerHost").Visibility == Visibility.Visible, Shown("CropText"));
+        await Task.Delay(500); await Picture("3d-cropped");
+
         Press("OpenDrawer"); await Task.Delay(200);
         Ok("clip list slides in", DrawerOpen && Shown("DrawerCount") == all.ToString() && ((Clip)Find<ListBox>("DrawerList").SelectedItem).Path == first.Path);
         await Picture("5-drawer");
@@ -146,11 +179,12 @@ public partial class LibraryWindow {
         Ok("search inside the editor", Find<ListBox>("DrawerList").Items.Cast<Clip>().All(c => c.Game == "Minecraft") && Find<ListBox>("DrawerList").Items.Count > 0 && open == first);
         var running = player;
         Find<ListBox>("DrawerList").SelectedItem = Find<ListBox>("DrawerList").Items.Cast<Clip>().First(c => c.Path == second.Path);
-        Ok("picking a clip switches to it", await Until(() => open != null && open.Path == second.Path && info != null && position > 0.2) && player == running && from == 0 && DrawerOpen);
+        Ok("picking a clip switches to it", await Until(() => open != null && open.Path == second.Path && info != null && position > 0.2) && player == running && from == 0 && DrawerOpen && crop == null && Shown("CropText") == "Crop");
         Ok("the save finished anyway", await Until(() => work == null, 30) && Shown("ResultText").StartsWith("Saved"), Shown("ResultText"));
         string edited = Path.Combine(Path.GetDirectoryName(first.Path), first.Name + " (edited).mp4");
         var made = File.Exists(edited) ? Media.Read(edited) : null;
         Ok("edited copy is right", made != null && Math.Abs(made.Duration - length / 2) < 0.1 && made.Tracks.Count == 5, made == null ? "missing" : made.Duration + " s");
+        Ok("edited copy is cropped", made != null && made.Width == square.Width && made.Height == square.Height, made == null ? "missing" : made.Width + "x" + made.Height);
         await Picture("6-switched");
         Ok("new clip shows up in the list", await Until(() => clips.Count == all + 1, 5));
 

@@ -39,6 +39,7 @@ public partial class LibraryWindow {
         Find<Button>("SaveCopy").Click += (s, e) => Export(Goal.Save);
         Find<Button>("SendDiscord").Click += (s, e) => Export(Goal.Send);
         Find<Button>("Cancel").Click += (s, e) => { if (work != null) work.Cancel(); };
+        SetUpCrop();
         remix.Tick += (s, e) => { remix.Stop(); if (player != null && info != null) player.Set("lavfi-complex", Mpv.Mix(info) ?? ""); };
 
         var trim = Find<Canvas>("Trim");
@@ -59,6 +60,7 @@ public partial class LibraryWindow {
         info = null;
         from = to = position = 0;
         waves.Clear();
+        ResetCrop();
         ShowPage("EditorPage");
         PaintName();
         Title = "Clipper: " + Find<TextBlock>("ClipName").Text;
@@ -68,7 +70,7 @@ public partial class LibraryWindow {
         Find<Canvas>("Waves").Children.Clear();
         Find<Canvas>("Ruler").Children.Clear();
         foreach (var t in new[] { "LengthText", "LengthNote", "DiscordNote", "Position" }) Find<TextBlock>(t).Text = "";
-        Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = false;
+        Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = Find<Button>("Crop").IsEnabled = false;
         Find<Button>("SendDiscord").Visibility = Settings.Get("discord_ready", false) ? Visibility.Visible : Visibility.Collapsed;
         SelectInDrawer();
 
@@ -102,6 +104,8 @@ public partial class LibraryWindow {
             PaintRuler();
             PaintTrim();
             Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = work == null;
+            Find<Button>("Crop").IsEnabled = true;
+            ShowCrop();                                            // the player keeps its crop setting from the clip before
             foreach (var each in waves) {
                 var wave = each;
                 Task.Run(() => Media.Peaks(clip.Path, wave.Track.Index, stop)).ContinueWith(p => { if (p.Status == TaskStatus.RanToCompletion) { wave.Peaks = p.Result; wave.InvalidateVisual(); } }, ui);
@@ -111,6 +115,7 @@ public partial class LibraryWindow {
 
     void CloseEditor() {
         if (work != null) work.Cancel();
+        ResetCrop();
         reading.Cancel();
         if (player != null) player.Dispose();
         player = null;
@@ -122,19 +127,20 @@ public partial class LibraryWindow {
     }
 
     void PlayerChanged(string name, object value) {
-        if (name == "time-pos" && value != null) { position = Convert.ToDouble(value); PaintPlayhead(); }
+        if (name == "time-pos" && value != null) { position = Convert.ToDouble(value); PaintPlayhead(); CropFollowTime(); }   // the still catches up once the pause lands
         else if (name == "pause") {
             playing = !(value is bool && (bool)value);
             Find<System.Windows.Shapes.Path>("PlayIcon").Data = (Geometry)Application.Current.Resources[playing ? "i-pause" : "i-play"];
         }
     }
 
-    void TogglePlay() { if (player != null) player.Command("cycle", "pause"); }
+    void TogglePlay() { EndCrop(true); if (player != null) player.Command("cycle", "pause"); }
     void SeekTo(double t) {
         if (info == null || player == null) return;
         position = Math.Max(0, Math.Min(info.Duration - 0.02, t));
         player.Seek(position, true);
         PaintPlayhead();
+        CropFollowTime();
     }
     void LoopRange() {                                             // playback repeats the kept part
         if (player == null || info == null) return;
@@ -150,7 +156,7 @@ public partial class LibraryWindow {
     double TimeAt(double x) { return info == null ? 0 : Math.Max(0, Math.Min(info.Duration, (x - 8) / Wide * info.Duration)); }
     double XOf(double t) { return 8 + t / Math.Max(0.1, info.Duration) * Wide; }
     // Only the start needs re-encoding to be exact. If it already sits on a keyframe, the fast way is just as precise.
-    Edit CurrentEdit() { return new Edit { Start = from, End = to, Exact = from - Media.FastStart(info, from) > 0.008 }; }
+    Edit CurrentEdit() { return new Edit { Start = from, End = to, Exact = from - Media.FastStart(info, from) > 0.008, Crop = LiveCrop() }; }
 
     const double RulerHeight = 24, VideoRow = 40, TrackRow = 32, Gap = 4;
     readonly List<Wave> waves = new List<Wave>();
@@ -190,10 +196,11 @@ public partial class LibraryWindow {
     }
     void PaintDiscordNote() {
         double limit = Settings.Get("discord_limit_mb", 20.0);
-        var plan = Media.PlanForSize(info, CurrentEdit(), limit);
+        var edit = CurrentEdit();
+        var plan = Media.PlanForSize(info, edit, limit);
         string plain = limit >= 1000 ? "1 GB" : limit + " MB";
         Find<TextBlock>("DiscordNote").Text = !plan.Reencode ? "Full quality. Fits your " + plain + " limit." :
-            plan.VideoMbps > 20 ? "High quality. Fits your " + plain + " limit." :
+            plan.Height == edit.Height(info) && plan.VideoMbps >= Math.Min(20, Media.FullMbps(edit.Width(info), edit.Height(info)) * 0.99) ? "High quality. Fits your " + plain + " limit." :
             string.Format("Compressed to {0}p to fit your {1} limit. Trim it shorter for better quality.", plan.Height, plain);
     }
     void PaintStar() {
@@ -271,6 +278,7 @@ public partial class LibraryWindow {
     enum Goal { Save, Copy, Send }
     async void Export(Goal goal) {
         if (info == null || work != null) return;
+        EndCrop(true);
         var clip = open; var media = info; var edit = CurrentEdit();
         bool discord = goal != Goal.Save;
         string folder = discord ? Discord.SharedFolder() : Path.GetDirectoryName(clip.Path);
@@ -390,6 +398,9 @@ public partial class LibraryWindow {
         if (Find<Grid>("SettingsPage").Visibility == Visibility.Visible) { if (e.Key == Key.Escape && !capturing) { ShowLibrary(); e.Handled = true; } return; }
         if (open == null) return;
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { ShowDrawer(true); e.Handled = true; return; }
+        bool plain = Keyboard.Modifiers == ModifierKeys.None;
+        if (cropping && !(Keyboard.FocusedElement is TextBox) && plain &&
+            (e.Key == Key.Escape || e.Key == Key.C || e.Key == Key.Enter && !(Keyboard.FocusedElement is ButtonBase))) { EndCrop(e.Key != Key.Escape); e.Handled = true; return; }
         if (DrawerOpen && e.Key == Key.Escape && Find<TextBox>("NameBox").Visibility != Visibility.Visible) { ShowDrawer(false); e.Handled = true; return; }
         if (Keyboard.FocusedElement is TextBox) return;
         bool slider = Keyboard.FocusedElement is Slider;
@@ -397,6 +408,7 @@ public partial class LibraryWindow {
         double step = (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? 1 : 1.0 / 60;
         switch (e.Key) {
             case Key.Space: TogglePlay(); break;
+            case Key.C: if (Keyboard.Modifiers != ModifierKeys.None) return; StartCrop(); break;
             case Key.I: MoveStart(position); LoopRange(); break;
             case Key.O: MoveEnd(position); LoopRange(); break;
             case Key.Left: case Key.Right:

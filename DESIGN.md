@@ -37,7 +37,7 @@ When a feature conflicts with either goal, the feature loses.
 
 ### Not in version 1
 
-Manual or full-session recording, screenshots, region capture, automatic highlights, montage editing, vertical crop, share links, in-game overlay, webcam, direct VR headset capture, and HDR output.
+Manual or full-session recording, screenshots, region capture, automatic highlights, montage editing, share links, in-game overlay, webcam, direct VR headset capture, and HDR output.
 
 ## 2. Your hardware, and what it means
 
@@ -245,6 +245,7 @@ You can move, rename or delete clips in File Explorer and the library will catch
 
 - **Trim:** drag the start and end handles. The cut is always exact. The picture is only re-encoded when the start isn't on a frame that can be cut without it.
 - **Audio:** each track's speaker button opens its volume and mute, heard live. Changing only the sound leaves the picture untouched.
+- **Crop** (added 16 December 2026): the Crop button or `C` shows a still frame of the current moment with a box. Drag its corners or sides to resize it, its middle to move it, or outside it to draw a new one; any shape works, from vertical to square. Moving in the timeline updates the frame. `Enter` or Done keeps it, `Esc` puts back the crop from before, Reset keeps the whole picture. Afterwards the video plays cropped, and every save and Discord copy is cut to the box, which means re-encoding the picture. A still frame stands in while cropping because Windows can't draw the box on top of the video. Each clip opens uncropped.
 - **Clip list:** a button or `Ctrl+F` slides in a searchable list beside the video, so you can switch clips without leaving the editor. `Enter` opens the first match and `Esc` hides the list. The video moves over because Windows can't draw the list on top of it.
 
 **Copy for Discord:** one button that applies the edits, mixes the audio into one track, checks the size, and puts the file on the clipboard ready to paste.

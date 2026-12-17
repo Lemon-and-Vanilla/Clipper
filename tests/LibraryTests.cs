@@ -50,6 +50,24 @@ static class LibraryTests {
             Console.WriteLine("  {0} MB limit -> {1:0.0} MB at {2}x{3}", limit, r.Bytes / 1e6, r.Width, r.Height);
         }
 
+        // Crop: the saved copy is exactly the kept part, and still fits Discord's limit
+        var square = Crop.Fit(info.Width / 2 - info.Height / 2 + 1, 0, info.Height, info.Height, info.Width, info.Height);
+        Check(square != null && square.X % 2 == 0 && square.Width == info.Height - info.Height % 2, "crop box is kept even and inside the picture: " + square);
+        Check(Crop.Fit(-50, -50, info.Width + 100, info.Height + 100, info.Width, info.Height) == null, "a crop of the whole picture is no crop");
+        Check(Crop.Fit(10, 10, 5, 5, info.Width, info.Height).Width == Crop.Smallest, "a crop can't get smaller than " + Crop.Smallest + " pixels");
+        var thin = Crop.Fit(0, 0, 10, 100, 40, 300);
+        Check(thin != null && thin.Width <= 40 && thin.Height == 100, "on a picture narrower than the smallest crop, the crop still fits: " + thin);
+        o = at("cropped.mp4");
+        Media.Export(clip, o, info, new Edit { Start = 1, End = 4, Crop = square }, false, 0, null, none);
+        r = Media.Read(o);
+        Check(r.Width == square.Width && r.Height == square.Height && r.Tracks.Count == 5 && Math.Abs(r.Duration - 3) < 0.05, "crop: " + r.Width + "x" + r.Height + ", " + r.Tracks.Count + " tracks, " + r.Duration + " s");
+        double same = Differ(Tiles(o, 1.5, null, work), Tiles(clip, 2.5, square, work)), other = Differ(Tiles(o, 1.5, null, work), Tiles(clip, 2.5, new Crop { X = 0, Y = 0, Width = square.Height / 2, Height = square.Height }, work));
+        Check(same < 8 && same < other, string.Format("crop: the kept part is the part asked for (differs by {0:0.0}, from another part by {1:0.0})", same, other));
+        o = at("cropped-discord.mp4");
+        Media.Export(clip, o, info, new Edit { Start = 0, End = info.Duration, Crop = square }, true, 8, null, none);
+        r = Media.Read(o);
+        Check(r.Bytes <= 8e6 && r.Tracks.Count == 1 && r.Width == r.Height && r.Height <= square.Height, string.Format("crop for an 8 MB limit: {0:0.0} MB at {1}x{2}", r.Bytes / 1e6, r.Width, r.Height));
+
         // Volumes: the game's tone must follow its slider, and muting must remove it
         double full = Loudness(clip, 1);
         foreach (var t in info.Parts) t.Muted = t.Title != "Game";
@@ -75,6 +93,15 @@ static class LibraryTests {
     static string Frame(string path, double at) {
         return Media.Run("ffmpeg.exe", "-v error -ss " + at.ToString(System.Globalization.CultureInfo.InvariantCulture) + " -i " + Media.Quote(path) + " -map 0:v -frames:v 1 -f md5 -");
     }
+    // The picture at one moment as 4x4 grey tiles, optionally cropped first: enough to tell which part of a picture it is.
+    static byte[] Tiles(string path, double at, Crop crop, string work) {
+        string target = Path.Combine(work, "tiles.pgm");
+        string area = crop == null ? "" : string.Format("crop={0}:{1}:{2}:{3},", crop.Width, crop.Height, crop.X, crop.Y);
+        Media.Run("ffmpeg.exe", "-y -v error -ss " + at.ToString(System.Globalization.CultureInfo.InvariantCulture) + " -i " + Media.Quote(path) + " -frames:v 1 -vf " + area + "scale=4:4:flags=area,format=gray -update 1 " + Media.Quote(target));
+        var bytes = File.ReadAllBytes(target);
+        return bytes.Skip(bytes.Length - 16).ToArray();
+    }
+    static double Differ(byte[] a, byte[] b) { return Enumerable.Range(0, 16).Average(i => Math.Abs(a[i] - b[i])); }
     static double Loudness(string path, int track) {
         double peak = -99;
         Media.Run("ffmpeg.exe", "-v info -nostats -i " + Media.Quote(path) + " -map 0:a:" + track + " -af volumedetect -f null -", l => {
