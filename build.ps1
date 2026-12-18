@@ -27,7 +27,7 @@ $net = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $refs = "$net\WPF\PresentationCore.dll", "$net\WPF\PresentationFramework.dll", "$net\WPF\WindowsBase.dll", "$net\System.Xaml.dll", "$net\System.Web.Extensions.dll",
     "$net\System.Security.dll", "$net\Microsoft.VisualBasic.dll", "$net\System.Windows.Forms.dll", "$net\WPF\UIAutomationTypes.dll" | ForEach-Object { "/r:$_" }
 $src = "$PSScriptRoot\src\library"
-& $csc /nologo /target:winexe /platform:x64 /optimize /out:$bin\library.exe $refs "/win32manifest:$src\library.manifest" `
+& $csc /nologo /target:winexe /platform:x64 /optimize /out:$bin\library.exe $refs "/win32manifest:$src\library.manifest" "/win32icon:$PSScriptRoot\design\icon\clipper.ico" `
     "/res:$build\generated\Lumen.xaml,Lumen.xaml" "/res:$src\Theme.xaml,Theme.xaml" "/res:$src\Window.xaml,Window.xaml" "$src\*.cs"
 if ($LASTEXITCODE) { throw 'Building the library failed.' }
 & $csc /nologo /out:$bin\librarytests.exe "/r:$net\System.Web.Extensions.dll" "$src\Media.cs" "$PSScriptRoot\tests\LibraryTests.cs"

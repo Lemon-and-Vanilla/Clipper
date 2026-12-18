@@ -22,8 +22,8 @@ add_executable(recorder src/recorder/main.cpp src/recorder/video.cpp src/recorde
 target_link_libraries(recorder PRIVATE clips d3d11 dxgi dxguid dwmapi avrt mmdevapi)
 
 include(cmake_lumen.cmake)
-add_executable(agent WIN32 src/agent/main.cpp src/agent/games.cpp src/agent/recorder_process.cpp src/agent/ui.cpp)
-target_include_directories(agent PRIVATE "${CMAKE_BINARY_DIR}/generated")
+add_executable(agent WIN32 src/agent/main.cpp src/agent/games.cpp src/agent/recorder_process.cpp src/agent/ui.cpp src/agent/agent.rc)
+target_include_directories(agent PRIVATE "${CMAKE_BINARY_DIR}/generated" "${CMAKE_SOURCE_DIR}/design/icon")
 target_link_libraries(agent PRIVATE common gdiplus gdi32 shcore winmm advapi32)
 
 add_executable(tests tests/tests.cpp src/agent/games.cpp)
