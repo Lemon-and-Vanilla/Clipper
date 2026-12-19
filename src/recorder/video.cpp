@@ -217,7 +217,7 @@ public:
             av_strerror(result, text, sizeof text);
             problems += std::string(name) + ": " + text + "  ";
         }
-        if (!codec) throw std::runtime_error("no working video encoder. " + problems);
+        if (!codec) throw std::runtime_error("No video encoder started. Clipper needs an NVIDIA or AMD graphics card, and this PC's isn't usable for it (" + problems + ")");
         Params params(avcodec_parameters_alloc(), AvDelete{});
         checkAv(avcodec_parameters_from_context(params.get(), codec.get()), "video format");
         format = {params, codec->time_base};
@@ -330,6 +330,7 @@ struct VideoRecorder::Impl {
     bool reopenPending = false;   // switch the encoder to the new size with the next fresh picture
     Pacer<wgc::Direct3D11CaptureFrame> pacer;
     BrightnessProbe probe;
+    bool probeFailed = false;                      // some drivers refuse its small copy: the picture-is-black check just stops
     Frame last;
     int64_t offset = 0;        // encoder frame number of its first frame, on the shared 60 fps grid
 
@@ -427,7 +428,10 @@ struct VideoRecorder::Impl {
                         auto* nv12 = reinterpret_cast<ID3D11Texture2D*>(frame->data[0]);
                         const UINT slice = UINT(reinterpret_cast<intptr_t>(frame->data[1]));
                         converter->run(texture.get(), from, nv12, slice);
-                        if (nowMs() - lastProbe > 1000) { probe.request(*device, nv12, slice); lastProbe = nowMs(); }
+                        if (!probeFailed && nowMs() - lastProbe > 1000) {
+                            try { probe.request(*device, nv12, slice); } catch (const winrt::hresult_error& e) { probeFailed = true; logLine("brightness check off: %ls", e.message().c_str()); }
+                            lastProbe = nowMs();
+                        }
                         last = std::move(frame);
                         ++owner.stats.shown;
                         owner.stats.lastPicture = nowMs();
@@ -442,7 +446,7 @@ struct VideoRecorder::Impl {
             for (auto& frame : ready)
                 encoder->send(frame.get(), [&](Packet p) { const double t = clockStart + double(p->pts) * kStep; buffer.push(kVideo, t, std::move(p)); });
             ready.clear();
-            if (double mean; probe.read(*device, mean)) owner.stats.brightness = mean;
+            if (double mean; !probeFailed && probe.read(*device, mean)) owner.stats.brightness = mean;
 
             // A new window size is shown scaled at first. Once it has settled, switch to encoding at that size.
             if (areaChanged > 0 && nowMs() - areaChanged > 1500) {

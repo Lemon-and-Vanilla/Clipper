@@ -8,6 +8,8 @@
 #include "video.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstring>
 #include <condition_variable>
 #include <deque>
 #include <iostream>
@@ -282,6 +284,14 @@ int wmain(int argc, wchar_t** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);          // never show a crash box over a game
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     av_log_set_level(AV_LOG_ERROR);
+    // FFmpeg says why an encoder won't start (old driver, too many encoder sessions). Keep that in the log.
+    av_log_set_callback([](void*, int level, const char* format, va_list args) {
+        if (level > AV_LOG_ERROR) return;
+        char text[512];
+        vsnprintf(text, sizeof text, format, args);
+        for (size_t n = strlen(text); n > 0 && (text[n - 1] == '\n' || text[n - 1] == '\r'); text[--n] = 0) {}
+        if (text[0]) logLine("ffmpeg: %s", text);
+    });
     // Two helpers for the settings window, which run next to a recording without touching its log.
     if (argc > 1 && std::wstring(argv[1]) == L"--list-mics") {
         for (auto& m : listMicrophones()) std::cout << utf8(m.name) << "\t" << m.isDefault << "\n";
