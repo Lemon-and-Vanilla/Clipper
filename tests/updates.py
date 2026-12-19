@@ -141,6 +141,10 @@ try:
     os.makedirs(DIR + r"\elsewhere"); open(DIR + r"\elsewhere\keep.txt", "w").write("x")
     r = subprocess.run([FOLDER + r"\uninstall.exe", "--uninstall", DIR + r"\elsewhere", "--yes"], env=env, timeout=60)
     ok("uninstall refuses a folder without Clipper in it", r.returncode == 1 and os.path.exists(DIR + r"\elsewhere\keep.txt") and ours("agent"))
+    # A second copy of Clipper (a build folder, say) being uninstalled must leave this install's entries alone.
+    os.makedirs(DIR + r"\decoy"); shutil.copy(FOLDER + r"\uninstall.exe", DIR + r"\decoy\uninstall.exe"); shutil.copy(FOLDER + r"\ffprobe.exe", DIR + r"\decoy\agent.exe")
+    r = subprocess.run([DIR + r"\decoy\uninstall.exe", "--uninstall", DIR + r"\decoy", "--yes"], env=env, timeout=120)
+    ok("uninstalling another copy leaves this install's entries", r.returncode == 0 and value(RUN, NAME) == f'"{FOLDER}\\agent.exe"' and value(UNINSTALL, "DisplayVersion") == VERSION and os.path.exists(FOLDER + r"\agent.exe"), str(r.returncode))
     r = subprocess.run([FOLDER + r"\uninstall.exe", "--uninstall", "--yes"], env=env, timeout=120)
     ok("uninstalls", r.returncode == 0 and bool(until(lambda: not os.path.exists(FOLDER + r"\uninstall.exe"), 15)) and not ours("agent")
        and not [f for f in os.listdir(FOLDER) if f.endswith((".exe", ".dll"))], str(os.listdir(FOLDER) if os.path.exists(FOLDER) else "folder gone"))
