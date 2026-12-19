@@ -24,7 +24,9 @@ if ($Release) {
         "/win32manifest:$PSScriptRoot\src\setup\setup.manifest" "/win32icon:$PSScriptRoot\design\icon\clipper.ico" "/res:$out\Clipper.zip,Clipper.zip" `
         "/res:C:\Dev\build\cmake\generated\Lumen.xaml,Lumen.xaml" "/res:$PSScriptRoot\src\library\Theme.xaml,Theme.xaml" "$PSScriptRoot\src\setup\Setup.cs"
     if ($LASTEXITCODE) { throw 'Building the setup failed.' }
-    Write-Output ("Made {0}\Clipper-Setup.exe, version {1} ({2:0} MB). Its GitHub release must be tagged v{1}." -f $out, (Get-Content "$bin\version.txt"), ((Get-Item "$out\Clipper-Setup.exe").Length / 1MB))
+    # Installed copies only accept an update signed with the owner's key: upload Clipper-Setup.exe.sig next to it.
+    & "$PSScriptRoot\signing-key.ps1" -Sign "$out\Clipper-Setup.exe"
+    Write-Output ("Made {0}\Clipper-Setup.exe, version {1} ({2:0} MB). Its GitHub release must be tagged v{1} and carry Clipper-Setup.exe.sig too." -f $out, (Get-Content "$bin\version.txt"), ((Get-Item "$out\Clipper-Setup.exe").Length / 1MB))
     return
 }
 New-Item -ItemType Directory -Force $To, "$To\licenses" | Out-Null

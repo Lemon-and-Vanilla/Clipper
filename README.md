@@ -46,8 +46,10 @@ The Python tests open windows and move the mouse, so don't use the PC while they
 ## Releasing a new version
 
 1. Raise the number in `version.txt` (for example `0.1.0` to `0.2.0`).
-2. Run `package.ps1 -Release`. It makes `C:\Dev\build\release\Clipper-Setup.exe`.
-3. On GitHub, make a release with the tag `v0.2.0` and attach that file, named exactly `Clipper-Setup.exe`.
+2. Run `package.ps1 -Release`. It makes `C:\Dev\build\release\Clipper-Setup.exe` and signs it with the owner's update key, which gives `Clipper-Setup.exe.sig`.
+3. On GitHub, make a release with the tag `v0.2.0` and attach both files, named exactly `Clipper-Setup.exe` and `Clipper-Setup.exe.sig`.
+
+Installed copies only install an update whose signature matches the key built into them (`UpdateKey` in `src/library/Updates.cs`). The key itself is in a "Clipper Key" folder in the owner's user folder, made by `signing-key.ps1 -New`, and only works for that Windows account on that PC. If that PC is reset, `signing-key.ps1 -Restore <backup file>` puts it back from the password-protected backup. Without it, installed copies can't be updated.
 
 Installed copies find it within a day. A release is public: only the owner publishes one.
 

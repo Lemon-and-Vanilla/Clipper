@@ -1,7 +1,7 @@
 """Installs, updates and uninstalls a test copy, against a stand-in for GitHub on this PC. Nothing leaves the PC.
 Needs package.ps1 -Release first (it makes C:\\Dev\\build\\release\\Clipper-Setup.exe).
 The test copy has its own name, folders and registry values, so the real Clipper is never touched. Keys are never pressed."""
-import ctypes, hashlib, http.server, json, os, shutil, subprocess, sys, threading, time, winreg
+import ctypes, hashlib, re, http.server, json, os, shutil, subprocess, sys, threading, time, winreg
 
 SETUP = r"C:\Dev\build\release\Clipper-Setup.exe"
 DIR = r"C:\Dev\build\update-test"
@@ -10,8 +10,9 @@ NAME = "ClipperUpdTest"                                            # "Clipper" +
 VERSION = open(r"C:\Dev\build\app\version.txt").read().strip()
 u = ctypes.windll.user32
 bad = 0
-release = {"on": False, "asked": 0, "tag": "v" + VERSION, "url": None, "digest": None}
+release = {"on": False, "asked": 0, "tag": "v" + VERSION, "url": None, "digest": None, "sig": "good"}
 SUM = "sha256:" + hashlib.sha256(open(SETUP, "rb").read()).hexdigest()
+KEY = DIR + r"\key"
 
 def ok(what, good, note=""):
     global bad
@@ -27,10 +28,12 @@ class Fake(http.server.BaseHTTPRequestHandler):
             if not release["on"]: return self.answer(404, b"{}")
             return self.answer(200, json.dumps({"tag_name": release["tag"], "assets": [
                 {"name": "notes.txt", "browser_download_url": f"http://127.0.0.1:{port}/nothing"},
-                {"name": "Clipper-Setup.exe", "browser_download_url": release["url"] or f"http://127.0.0.1:{port}/download", "digest": release["digest"] or SUM}]}).encode())
+                {"name": "Clipper-Setup.exe", "browser_download_url": release["url"] or f"http://127.0.0.1:{port}/download", "digest": release["digest"] or SUM}]
+                + ([{"name": "Clipper-Setup.exe.sig", "browser_download_url": f"http://127.0.0.1:{port}/sig"}] if release["sig"] != "missing" else [])}).encode())
+        if self.path == "/sig": return self.answer(200, open(KEY + (r"\setup.exe.sig" if release["sig"] == "good" else r"\other.txt.sig"), "rb").read(), "text/plain")
         if self.path == "/download":                               # GitHub sends downloads on to another address
             self.send_response(302); self.send_header("Location", "/files/setup"); self.send_header("Content-Length", "0"); self.end_headers(); return
-        if self.path == "/files/setup": return self.answer(200, open(SETUP, "rb").read(), "application/octet-stream")
+        if self.path == "/files/setup": return self.answer(200, open(KEY + r"\setup.exe", "rb").read(), "application/octet-stream")
         self.answer(404, b"")
     def answer(self, code, body, kind="application/json"):
         self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -58,9 +61,22 @@ shutil.rmtree(DIR, ignore_errors=True); os.makedirs(FOLDER)
 open(FOLDER + r"\portable", "w").close()
 open(FOLDER + r"\settings.ini", "w").write(f"auto_start=0\nclips_folder={DIR}\\clips\nhotkey=Ctrl+Alt+Shift+F11\nsound=0\n")
 open(FOLDER + r"\discord.key", "wb").write(b"stand-in")         # must survive an update untouched
+# A key of the test's own, made like the owner's: the setup signed with it, and another file signed to get a wrong signature.
+def sign_tool(*a): subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "signing-key.ps1"), *a, "-Folder", KEY], check=True, capture_output=True)
+sign_tool("-New", "-NoBackup"); shutil.copy(SETUP, KEY + r"\setup.exe"); open(KEY + r"\other.txt", "w").write("not the setup")
+sign_tool("-Sign", KEY + r"\setup.exe"); sign_tool("-Sign", KEY + r"\other.txt")
+# The real release must be signed with the owner's key, the one built into Clipper.
+built_in = re.search(r'UpdateKey = "([^"]+)"', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "library", "Updates.cs"), encoding="utf-8").read())[1]
+open(DIR + r"\built-in-key.xml", "w").write(built_in)
+check = subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -A System.Core; $r = New-Object Security.Cryptography.RSACng; $r.FromXmlString([IO.File]::ReadAllText($env:K)); "
+    "$r.VerifyData([IO.File]::ReadAllBytes($env:F), [Convert]::FromBase64String([IO.File]::ReadAllText($env:F + '.sig')), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)"],
+    env={**os.environ, "K": DIR + r"\built-in-key.xml", "F": SETUP}, capture_output=True, text=True)
+check = (check.stdout + check.stderr).strip()
+ok("the release is signed with the key built into Clipper", check == "True", check)
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake); threading.Thread(target=server.serve_forever, daemon=True).start()
 env = {**os.environ, "CLIPPER_TEST_NAME": "UpdTest", "CLIPPER_TEST_UPDATES": f"http://127.0.0.1:{server.server_port}",
-       "LOCALAPPDATA": DIR + r"\local", "APPDATA": DIR + r"\roaming"}
+       "LOCALAPPDATA": DIR + r"\local", "APPDATA": DIR + r"\roaming",
+       "CLIPPER_TEST_UPDATE_KEY": KEY + r"\update-key-public.xml"}
 def library(*args): return subprocess.run([FOLDER + r"\library.exe", *args], env=env, capture_output=True, encoding="utf-8").stdout.strip().lstrip("\ufeff")
 try:
     r = subprocess.run([SETUP, "--to", FOLDER, "--yes"], env=env, timeout=180)
@@ -89,6 +105,9 @@ try:
     release["url"] = None; release["digest"] = "sha256:" + "0" * 64
     r = library("--download-update"); ok("a download that doesn't match GitHub's checksum is refused", r.startswith("download-failed\t") and "match" in r, r)
     release["digest"] = None
+    release["sig"] = "missing"; r = library("--download-update"); ok("an unsigned version is refused", r.startswith("download-failed\t") and "isn't signed" in r, r)
+    release["sig"] = "bad"; r = library("--download-update"); ok("a version signed wrongly is refused", r.startswith("download-failed\t") and "update key" in r, r)
+    release["sig"] = "good"
 
     k32 = ctypes.windll.kernel32; k32.CreateFileW.restype = ctypes.c_void_p
     lock = k32.CreateFileW(FOLDER + r"\ffprobe.exe", 0x80000000, 0, None, 3, 0, None)    # held with no sharing: it can't be moved

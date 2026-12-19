@@ -11,7 +11,9 @@ using System.Text;
 using System.Web.Script.Serialization;
 
 public static class Updates {
-    public const string SetupName = "Clipper-Setup.exe";       // the file each release must carry
+    public const string SetupName = "Clipper-Setup.exe";       // the file each release must carry, with SetupName + ".sig" beside it
+    // The public half of the owner's update key (signing-key.ps1). Only a setup signed with its private half is run.
+    const string UpdateKey = "<RSAKeyValue><Modulus>0YqUU0xU9+PPOWduJrbxszf0UWA73Z7DDCY9C/63rXqwr7fC/gs7xdN/T8CzLMlQUyrf1QaoTzXQDuR81bi41Fuq0oa3F29XSUg3gzlylce00+F5NFr2boOcHlsuEcBBBxtaB1kqbfBqcqFVcfGLr8OMZp8/Iyylo12Mtvy4i2iAH0QKxQj9y6ffoj78WDyidBF+9mhJAf4Ch8k5LOQF2U1ax4A98E+sY/mTtwHUtbIuW4WUkv3S4u5ET1HBHJBX+ofeHV22P/qvZ5d8VrRSvXNMwE2E3pr6faDYvm6L4LgQcZlcNiSSU//VkDINXMjlfwYJKfRdkvmBhhQskPQgzj7p4iw1tOc6lA2bVvRbRxV3rU0xK1OYpK8FnM+Y40IPdHoIe0OnBJSxpbtFoVOybee5uM0Fs1FmY2wleNbJq+iYVaaIGVu5zI2/Q+xAhpQMQISWI7XlKWxorzb7D6WqdR1hyYfFGlup7dNb2gIWBvXFbGpdhtei2lQ17M5mU9up</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>";
     public static string Current { get { try { return File.ReadAllText(Path.Combine(Media.Folder, "version.txt")).Trim(); } catch { return "0"; } } }
 
     // "1.10.0" is newer than "1.9.2": compared number by number, not as text.
@@ -52,11 +54,15 @@ public static class Updates {
         var release = (IDictionary<string, object>)new JavaScriptSerializer().DeserializeObject(json);
         string version = ((release["tag_name"] as string) ?? "").TrimStart('v', 'V');
         if (!System.Text.RegularExpressions.Regex.IsMatch(version, @"^\d+(\.\d+){0,3}$") || !Newer(version, Current)) return null;
+        string[] found = null; string signature = null;
         foreach (IDictionary<string, object> asset in (IEnumerable)release["assets"]) {
+            if (asset["name"] as string == SetupName + ".sig") signature = (string)asset["browser_download_url"];
             if (asset["name"] as string != SetupName) continue;
             object digest; asset.TryGetValue("digest", out digest);    // GitHub's "sha256:…" of the file, when it gives one
-            return new[] { version, (string)asset["browser_download_url"], digest as string ?? "" };
+            found = new[] { version, (string)asset["browser_download_url"], digest as string ?? "", null };
         }
+        if (found != null) found[3] = signature;
+        return found;
         return null;
     }
 
@@ -73,6 +79,10 @@ public static class Updates {
             if (found == null) throw new Exception("There is no newer version.");
             var from = new Uri(found[1]);
             if (!Trusted(from)) throw new Exception("The download isn't on GitHub.");
+            if (found[3] == null || !Trusted(new Uri(found[3]))) throw new Exception("This version isn't signed, so it won't be installed.");
+            byte[] signature;
+            try { using (var a = Ask(found[3]).GetResponse()) { if (!Trusted(a.ResponseUri)) throw new Exception(); using (var r0 = new StreamReader(a.GetResponseStream())) signature = Convert.FromBase64String(r0.ReadToEnd().Trim()); } }
+            catch (Exception) { throw new Exception("This version's signature couldn't be read, so it won't be installed."); }
             foreach (var old in Directory.GetFiles(Path.GetTempPath(), "Clipper-Setup-*.exe*")) try { File.Delete(old); } catch { }     // earlier updates
             string to = Path.Combine(Path.GetTempPath(), "Clipper-Setup-" + found[0] + ".exe");
             var r = Ask(from.ToString());
@@ -89,11 +99,23 @@ public static class Updates {
                     sum = string.Concat(h.ComputeHash(f).Select(b => b.ToString("x2")));
                 if (sum != found[2].Substring(7).ToLowerInvariant()) { File.Delete(to + ".partial"); throw new Exception("The download doesn't match the release. Try again later."); }
             }
+            if (!SignedByOwner(File.ReadAllBytes(to + ".partial"), signature)) { File.Delete(to + ".partial"); throw new Exception("This version isn't signed with Clipper's update key, so it won't be installed."); }
             if (File.Exists(to)) File.Delete(to);
             File.Move(to + ".partial", to);
             Say("downloaded\t" + to);
             return 0;
         } catch (Exception e) { Say("download-failed\t" + Line(e.Message)); return 1; }
+    }
+
+    public static bool SignedByOwner(byte[] file, byte[] signature) {
+        string key = UpdateKey;
+        if (Test() != null && Environment.GetEnvironmentVariable("CLIPPER_TEST_UPDATE_KEY") != null) key = File.ReadAllText(Environment.GetEnvironmentVariable("CLIPPER_TEST_UPDATE_KEY"));   // tests sign with their own key
+        try {
+            using (var rsa = new System.Security.Cryptography.RSACng()) {
+                rsa.FromXmlString(key);
+                return rsa.VerifyData(file, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pss);
+            }
+        } catch (Exception) { return false; }
     }
 
     static string Line(string s) { return s.Replace("\r", " ").Replace("\n", " ").Replace("\t", " "); }

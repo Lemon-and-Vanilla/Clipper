@@ -50,6 +50,10 @@ Three programs:
 
 - **The Discord webhook link is a secret.** It is stored encrypted (DPAPI) in
   `discord.key` next to the installed programs. Never read, print, log or commit it.
+- **The update signing key is a secret.** It is in a "Clipper Key" folder in the owner's user folder
+  (see `CLAUDE.local.md`), encrypted for the owner's Windows account. Never read, print, copy or commit
+  `update-key.private` or the backup, and never type the backup's password: the owner does that.
+  Only `signing-key.ps1 -Sign` (run by `package.ps1 -Release`) uses it. Tests make their own key.
 - **Never overwrite the owner's `settings.ini`** in the installed copy. Test with
   the copy in `C:\Dev\build\app`.
 - **Every interface uses Lumen**, the owner's design system. `design/lumen/` has
