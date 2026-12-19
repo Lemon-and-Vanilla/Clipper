@@ -279,7 +279,11 @@ std::string runLibrary(const std::wstring& arguments, const std::string& failed,
     CloseHandle(p.hThread);
     winrt::handle process{p.hProcess};
     write.close();
-    std::thread watchdog([&] { if (WaitForSingleObject(process.get(), limitMs) == WAIT_TIMEOUT) { logLine("the library job %s took too long and was ended", utf8(arguments).c_str()); TerminateProcess(process.get(), 1); } });
+    // In a job, so that ending it also ends ffmpeg and whatever else it started: one of them could hold the pipe open for ever.
+    winrt::handle job{CreateJobObjectW(nullptr, nullptr)};
+    if (job) { JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{}; limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+               SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof limits); AssignProcessToJobObject(job.get(), process.get()); }
+    std::thread watchdog([&] { if (WaitForSingleObject(process.get(), limitMs) == WAIT_TIMEOUT) { logLine("the library job %s took too long and was ended", utf8(arguments).c_str()); if (job) TerminateJobObject(job.get(), 1); else TerminateProcess(process.get(), 1); } });
     std::string said;
     char part[512];
     for (DWORD n = 0; ReadFile(read.get(), part, sizeof part, &n, nullptr) && n;) said.append(part, n);
