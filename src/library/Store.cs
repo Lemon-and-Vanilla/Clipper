@@ -98,7 +98,7 @@ public static class ClipStore {
         try {
             if (!Directory.Exists(folder)) return;
             foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*.mp4.partial", SearchOption.AllDirectories))
-                if (DateTime.Now - f.LastWriteTime > TimeSpan.FromMinutes(5)) try { f.Delete(); } catch { }
+                if (DateTime.Now - f.LastWriteTime > TimeSpan.FromMinutes(10)) try { f.Delete(); } catch { }
         } catch (Exception) { }
     }
 

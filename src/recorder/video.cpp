@@ -492,12 +492,12 @@ VideoRecorder::~VideoRecorder() { stop(); }
 
 void VideoRecorder::start() {
     // Windows' pick first. If no encoder opens on it, try the other graphics chips (a laptop's NVIDIA next to its Intel).
-    std::string firstProblem;
+    std::string firstProblem, problem;
     auto attempt = [&](IDXGIAdapter* adapter, bool software) {
         try { impl->device = std::make_unique<Device>(adapter, software); impl->open(); return true; }
-        catch (const winrt::hresult_error& e) { if (firstProblem.empty()) firstProblem = utf8(e.message()); }
-        catch (const std::exception& e) { if (firstProblem.empty()) firstProblem = e.what(); }
-        logLine("that graphics chip didn't work: %s", firstProblem.c_str());
+        catch (const winrt::hresult_error& e) { problem = utf8(e.message()); if (firstProblem.empty()) firstProblem = problem; }
+        catch (const std::exception& e) { problem = e.what(); if (firstProblem.empty()) firstProblem = problem; }
+        logLine("that graphics chip didn't work: %s", problem.c_str());
         impl->converter.reset(); impl->encoder.reset(); impl->capture.reset(); impl->device.reset();
         return false;
     };
