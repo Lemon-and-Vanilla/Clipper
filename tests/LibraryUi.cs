@@ -143,6 +143,7 @@ public partial class LibraryWindow {
         Ok("a stopped save's leftover is swept, a running one isn't", !File.Exists(leftOld) && File.Exists(leftNew));
         File.Delete(leftNew);
 
+        Ok("versions compare number by number", Updates.Newer("1.10.0", "1.9.2") && Updates.Newer("v2", "1.9.9") && !Updates.Newer("1.0", "1.0.0") && !Updates.Newer("1.0.0", "1.0.1") && Updates.Newer("1.0.0.1", "1.0.0"));
         // A clip ffmpeg can't make a picture of is tried once, and leaves no half-made file behind.
         string junkFolder = Path.Combine(Path.GetTempPath(), "clipper-junk-" + Guid.NewGuid().ToString("N").Substring(0, 6));
         Directory.CreateDirectory(junkFolder); File.WriteAllText(Path.Combine(junkFolder, "Broken 2026-12-01 10-00-00.mp4"), "this is not a video");
