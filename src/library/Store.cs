@@ -90,6 +90,16 @@ public static class ClipStore {
     static readonly string ThumbFolder = Path.Combine(Data.Folder, "thumbs"), FavoritesFile = Path.Combine(Data.Folder, "favorites.txt");
     static readonly HashSet<string> favorites = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+    // A save or send that was stopped when the window closed (or the library crashed) can leave a half-made file.
+    // This is the only library window, so anything unfinished and not touched for 5 minutes is the leftover of an earlier run.
+    public static void SweepUnfinished(string folder) {
+        try {
+            if (!Directory.Exists(folder)) return;
+            foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*.mp4.partial", SearchOption.AllDirectories))
+                if (DateTime.Now - f.LastWriteTime > TimeSpan.FromMinutes(5)) try { f.Delete(); } catch { }
+        } catch (Exception) { }
+    }
+
     public static List<Clip> Scan(string folder) {
         Directory.CreateDirectory(ThumbFolder);
         lock (favorites) if (favorites.Count == 0 && File.Exists(FavoritesFile)) foreach (var l in File.ReadAllLines(FavoritesFile)) if (l != "") favorites.Add(l);

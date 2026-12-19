@@ -46,6 +46,7 @@ public static class Program {
                 if (args.Contains("--clips")) clipsEvent.Set();               // a clip was just saved: show the list
                 return 0;
             }
+            Task.Run(() => ClipStore.SweepUnfinished(new Settings().ClipsFolder));
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (s, e) => {
                 try { File.AppendAllText(Path.Combine(Data.Folder, "library.log"), DateTime.Now + " " + e.Exception + "\r\n"); } catch { }

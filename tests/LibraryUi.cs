@@ -135,6 +135,13 @@ public partial class LibraryWindow {
         Settings.Set("clips_folder", realFolder); Reload();
         await Until(() => clips.Count == all);
 
+        // Half-made files from a save that was stopped are swept; one that is being written right now is left.
+        string leftOld = Path.Combine(realFolder, "Roblox", "left behind (edited).mp4.partial"), leftNew = Path.Combine(realFolder, "Roblox", "in progress.mp4.partial");
+        File.WriteAllText(leftOld, "x"); File.SetLastWriteTime(leftOld, DateTime.Now.AddHours(-1)); File.WriteAllText(leftNew, "x");
+        ClipStore.SweepUnfinished(realFolder);
+        Ok("a stopped save's leftover is swept, a running one isn't", !File.Exists(leftOld) && File.Exists(leftNew));
+        File.Delete(leftNew);
+
         var first = clips.First(c => c.Game == "Roblox"); var second = clips.First(c => c.Game == "Minecraft");
         OpenClip(first);
         Ok("clip opens and plays", await Until(() => info != null && position > 0.3));
