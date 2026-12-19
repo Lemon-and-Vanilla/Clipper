@@ -74,7 +74,7 @@ struct App {
     std::vector<uint8_t> goodSound, badSound;
 
     // New versions, from GitHub through library.exe. Off in a portable copy, which is updated by hand.
-    bool updatesOn = false, checking = false, downloading = false;
+    bool updatesOn = false, checking = false, downloading = false, updateTold = false;
     std::atomic<int> jobs{0};                          // library.exe jobs running (sends, checks): an update waits for them
     double nextCheck = 0;
     std::wstring update, updateFile;                   // the newer version, and its downloaded setup
@@ -181,7 +181,8 @@ State state() {
         if (app.noPicture) return {Light::Bad, L"No picture", app.target.name, L"Nothing has been recorded yet, because its window isn't showing anything. Is it minimized? Recording starts as soon as it appears."};
         if (app.blocked) return {Light::Bad, L"Picture blocked", detail, L"This app doesn't allow its picture to be recorded. Try borderless or windowed mode in the game's settings."};
         std::wstring problem;
-        if (app.onMonitorFallback) problem = L"This game blocks window recording, so the whole monitor is recorded instead.";
+        if (!app.hotkeyOk) problem = hotkeyLabel() + L" is used by another app, so the save key does nothing. Pick a different hotkey in Settings.";
+        else if (app.onMonitorFallback) problem = L"This game blocks window recording, so the whole monitor is recorded instead.";
         else if (app.micMissing) problem = L"No microphone was found. Everything else is being recorded.";
         else if (app.micFallback) problem = L"Your chosen mic isn't available, so another one is used.";
         else if (app.micSilent) problem = L"Your microphone has been silent for a while. Check that it isn't muted.";
@@ -445,10 +446,11 @@ void handle(const Event& e) {
         app.checking = false;
         const std::wstring version = wide(part[1]);
         logLine("version %s is available", part[1].c_str());
-        if (version != app.update && !playing()) notify(Light::Idle, L"Clipper " + version + L" is ready", L"Click here or open the tray menu to update. It takes a few seconds.", [] { startUpdate(); });
+        if (version != app.update) app.updateTold = false;        // tick() tells the owner once no game is on
         app.update = version;
     } else if (kind == "none" || kind == "check-failed") {
         app.checking = false;
+        if (kind == "none" && app.updateFile.empty() && !app.downloading) app.update.clear();      // a release that was taken down
         if (kind == "check-failed") app.nextCheck = nowMs() + 3600 * 1000.0;     // offline at sign-in, say: try again in an hour
         if (kind == "check-failed") logLine("update check failed: %s", part.size() > 1 ? part[1].c_str() : "");
     } else if (kind == "downloaded" && part.size() > 1) {
@@ -572,8 +574,9 @@ void loadSettings(bool first) {
     const auto time = fs::last_write_time(Settings::path(), e);
     if (!first && (e || time == app.settingsTime)) return;
     const Settings old = app.settings;
-    app.settings = Settings();
-    app.settings.load();
+    Settings next;
+    if (!next.load() && !first) return;                                // locked for a moment: keep what we have and look again in 2 s
+    app.settings = std::move(next);
     if (first && e) app.settings.save();
     app.settingsTime = fs::last_write_time(Settings::path(), e);
     if (first || old.hotkey != app.settings.hotkey) {
@@ -619,6 +622,10 @@ void tick() {
         runLibraryLater(L"--check-update", "check-failed");
     }
     if (!app.updateFile.empty() && !playing() && app.jobs == 0) installUpdate();
+    if (!app.update.empty() && !app.updateTold && !playing() && app.updateFile.empty() && !app.downloading) {
+        app.updateTold = true;                                         // a check that landed mid-game is announced after it, not never
+        notify(Light::Idle, L"Clipper " + app.update + L" is ready", L"Click here or open the tray menu to update. It takes a few seconds.", [] { startUpdate(); });
+    }
     if (app.ending && nowMs() - app.closedAt > 90000) retire(app.ending);      // its minute ended long ago and it didn't go
     if (!app.saves.empty() && nowMs() - app.saves.front() > 60000) { app.saves.pop_front(); notify(Light::Bad, L"Clip not saved", L"Saving took too long. Is the drive busy or disconnected?"); }
     look();
