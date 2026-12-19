@@ -142,6 +142,15 @@ public partial class LibraryWindow {
         Ok("a stopped save's leftover is swept, a running one isn't", !File.Exists(leftOld) && File.Exists(leftNew));
         File.Delete(leftNew);
 
+        // A clip ffmpeg can't make a picture of is tried once, and leaves no half-made file behind.
+        string junkFolder = Path.Combine(Path.GetTempPath(), "clipper-junk-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+        Directory.CreateDirectory(junkFolder); File.WriteAllText(Path.Combine(junkFolder, "Broken 2026-12-01 10-00-00.mp4"), "this is not a video");
+        var junk = ClipStore.Scan(junkFolder).Single();
+        bool threw = false; try { ClipStore.MakeThumb(junk); } catch (Exception) { threw = true; }
+        var again = System.Diagnostics.Stopwatch.StartNew(); ClipStore.MakeThumb(junk); again.Stop();
+        Ok("a clip with no picture is tried once, not on every redraw", threw && junk.Thumb == null && again.ElapsedMilliseconds < 50 && !Directory.GetFiles(Path.Combine(Data.Folder, "thumbs"), "*.tmp.jpg").Any(), again.ElapsedMilliseconds + " ms");
+        Directory.Delete(junkFolder, true);
+
         var first = clips.First(c => c.Game == "Roblox"); var second = clips.First(c => c.Game == "Minecraft");
         OpenClip(first);
         Ok("clip opens and plays", await Until(() => info != null && position > 0.3));

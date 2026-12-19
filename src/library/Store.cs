@@ -140,12 +140,17 @@ public static class ClipStore {
         if (int.TryParse(n.Substring(n.IndexOf('-') + 1), out ms)) c.Seconds = ms / 1000.0;
         c.Thumb = file;
     }
+    static readonly HashSet<string> failedThumbs = new HashSet<string>();     // clips ffmpeg couldn't make a picture of, so each card rebuild doesn't try again
     public static void MakeThumb(Clip c) {
         if (c.Thumb != null) return;
-        string temp = Path.Combine(ThumbFolder, Guid.NewGuid().ToString("N") + ".tmp.jpg");
         var edits = c.Edits;
-        double seconds = edits == null ? Media.Thumbnail(c.Path, temp) : Media.Thumbnail(c.Path, temp, edits.Start + Math.Min(0.5, Math.Max(0, edits.End - edits.Start) / 2), edits.Crop);
-        string key = ThumbKey(c, edits), final = Path.Combine(ThumbFolder, key + "-" + (int)(seconds * 1000) + ".jpg");
+        string key = ThumbKey(c, edits);
+        lock (failedThumbs) if (failedThumbs.Contains(key)) return;
+        string temp = Path.Combine(ThumbFolder, Guid.NewGuid().ToString("N") + ".tmp.jpg");
+        double seconds;
+        try { seconds = edits == null ? Media.Thumbnail(c.Path, temp) : Media.Thumbnail(c.Path, temp, edits.Start + Math.Min(0.5, Math.Max(0, edits.End - edits.Start) / 2), edits.Crop); }
+        catch (Exception) { lock (failedThumbs) failedThumbs.Add(key); try { File.Delete(temp); } catch { } throw; }
+        string final = Path.Combine(ThumbFolder, key + "-" + (int)(seconds * 1000) + ".jpg");
         if (File.Exists(final)) File.Delete(temp); else File.Move(temp, final);
         // Pictures of earlier edits of this clip aren't needed any more.
         foreach (var old in Directory.GetFiles(ThumbFolder, Key(c) + "e*.jpg")) if (!old.Equals(final, StringComparison.OrdinalIgnoreCase)) try { File.Delete(old); } catch { }
