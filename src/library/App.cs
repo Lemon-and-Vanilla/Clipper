@@ -141,7 +141,7 @@ public partial class LibraryWindow : Window {
         ShowStatus();
         SetUpEditor();
         PreviewKeyDown += OnKey;
-        Closed += (s, e) => { CloseEditor(); StopMeter(); };
+        Closed += (s, e) => { if (work != null) work.Cancel(); CloseEditor(); StopMeter(); };
         Watch();
         Reload();
     }

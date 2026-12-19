@@ -187,6 +187,8 @@ public static class Media {
                     else plan.VideoMbps *= limitMb * 1e6 / size * 0.93;
                     continue;
                 }
+                if (forDiscord && size > limitMb * 1e6)
+                    throw new Exception(string.Format(Inv, "It's still too big for Discord ({0:0.0} MB, the limit is {1:0.#} MB). Trim it shorter and try again.", size / 1e6, limitMb));
                 if (File.Exists(target)) File.Delete(target);
                 File.Move(partial, target);
                 return;

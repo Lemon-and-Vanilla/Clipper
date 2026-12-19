@@ -22,6 +22,7 @@ public partial class LibraryWindow {
     double from, to, position;
     bool playing;
     Mpv player;
+    string workName;                                               // the clip a save or send is working on
     CancellationTokenSource work, reading = new CancellationTokenSource();
     readonly DispatcherTimer remix = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
     // Edits are remembered on their own, a moment after the last change, so dragging doesn't write the file every frame.
@@ -70,7 +71,7 @@ public partial class LibraryWindow {
         PaintName();
         Title = "Clipper: " + Find<TextBlock>("ClipName").Text;
         PaintStar();
-        if (work == null) ShowResult(null, null);
+        if (work == null) { ShowResult(null, null); Find<StackPanel>("WorkNote").Visibility = Visibility.Collapsed; }
         Find<Button>("UndoEdits").Visibility = Visibility.Collapsed;
         Find<StackPanel>("Mixer").Children.Clear();
         Find<Canvas>("Waves").Children.Clear();
@@ -129,7 +130,7 @@ public partial class LibraryWindow {
 
     void CloseEditor() {
         if (rememberLater.IsEnabled) RememberEdits();
-        if (work != null) work.Cancel();
+        if (work != null) ShowWorkNote("text-subtle", "Still working on “" + workName + "”…");    // a save or send carries on in the background
         ResetCrop();
         reading.Cancel();
         if (player != null) player.Dispose();
@@ -313,6 +314,12 @@ public partial class LibraryWindow {
         Find<TextBlock>("ResultText").Text = text;
     }
 
+    void ShowWorkNote(string color, string text) {                 // on the library page, for a save or send that outlived the editor
+        Find<StackPanel>("WorkNote").Visibility = Visibility.Visible;
+        Find<Ellipse>("WorkDot").Fill = Color(color);
+        Find<TextBlock>("WorkText").Text = text;
+    }
+
     enum Goal { Save, Copy, Send }
     async void Export(Goal goal) {
         if (info == null || work != null) return;
@@ -325,6 +332,7 @@ public partial class LibraryWindow {
         double limit = Settings.Get(goal == Goal.Send ? "discord_server_mb" : "discord_limit_mb", 20.0);
 
         work = new CancellationTokenSource();
+        workName = clip.Named ? clip.Name : clip.Game + " · " + clip.When;
         ShowResult(null, null);
         Find<TextBlock>("DiscordNote").Visibility = Visibility.Hidden;
         Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = false;
@@ -354,7 +362,8 @@ public partial class LibraryWindow {
         work.Dispose();
         work = null;
         Find<StackPanel>("Progress").Visibility = Find<Button>("Cancel").Visibility = Visibility.Collapsed;
-        if (open == null) return;
+        if (open == null) { ShowWorkNote(color, workName + ": " + message); return; }
+        Find<StackPanel>("WorkNote").Visibility = Visibility.Collapsed;   // back in the editor (after a rename): the result shows here
         Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = info != null;
         ShowResult(color, message);                                // even if another clip has been opened since
     }

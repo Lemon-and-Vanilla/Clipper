@@ -90,7 +90,18 @@ public partial class LibraryWindow {
         await Until(() => info != null && position > 0.3); await Picture("12-send-button");
         MoveStart(10); MoveEnd(18); Export(Goal.Send); await Until(() => Shown("ProgressText") == "Sending", 30); await Picture("13-sending");
         Ok("send from the editor", await Until(() => work == null, 60) && Shown("ResultText").StartsWith("Sent"), Shown("ResultText"));
-        ShowLibrary(); Discord.Link = null; BuildSettings();
+        OpenClip(clips.First(c => c.Game == "Roblox" && c.Seconds > 25)); await Until(() => info != null);
+        MoveStart(10); MoveEnd(18); Export(Goal.Send);             // and leave at once, while it is still being made to fit
+        ShowLibrary();
+        Ok("leaving the editor keeps sending, and says so", Find<StackPanel>("WorkNote").Visibility == Visibility.Visible && Shown("WorkText").StartsWith("Still working on “Roblox · "), Shown("WorkText"));
+        Ok("and the library says when it's sent", await Until(() => work == null, 60) && Shown("WorkText").Contains("Sent to your Discord channel"), Shown("WorkText"));
+        await Picture("14-sent-from-library");
+        var again = clips.First(c => c.Game == "Roblox" && c.Seconds > 25); OpenClip(again); await Until(() => info != null);
+        Export(Goal.Send); ShowLibrary(); OpenClip(again);          // out and straight back in, as a rename does
+        Ok("back in the editor, the result shows there and the library note goes", await Until(() => work == null, 60) && Shown("ResultText").StartsWith("Sent")
+            && Find<StackPanel>("WorkNote").Visibility == Visibility.Collapsed, Shown("ResultText"));
+        ShowLibrary();
+        Discord.Link = null; BuildSettings();
     }
     async Task ShowChannelRows(string name) {
         var list = Find<StackPanel>("SettingsList");
@@ -221,6 +232,12 @@ public partial class LibraryWindow {
         OpenClip(clips.First(c => c.Path == second.Path)); await Until(() => info != null);
         StartRename(); Find<TextBox>("NameBox").Text = "best run"; EndRename(true);
         Ok("rename", await Until(() => open != null && open.Name == "best run" && info != null) && File.Exists(open.Path) && DrawerClips().Any(c => c.Path == open.Path));
+        string starred = open.Path;
+        ClipStore.SetFavorite(open, true);
+        using (File.Open(starred, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) { StartRename(); Find<TextBox>("NameBox").Text = "locked run"; EndRename(true); }
+        Ok("a failed rename keeps the star", await Until(() => open != null && info != null) && open.Path == starred && open.Favorite
+            && File.ReadAllLines(Path.Combine(Data.Folder, "favorites.txt")).Contains(starred) && Find<DockPanel>("Result").Visibility == Visibility.Visible, Shown("ResultText"));
+        ClipStore.SetFavorite(open, false);
         string gone = open.Path;
         using (File.Open(gone, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) DeleteNow();
         Ok("a clip in use elsewhere is kept, with a message", File.Exists(gone) && open.Path == gone && Shown("ResultText").StartsWith("Not deleted"), Shown("ResultText"));

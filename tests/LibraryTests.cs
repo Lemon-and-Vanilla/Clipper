@@ -86,6 +86,11 @@ static class LibraryTests {
         try { Media.Export(clip, o, info, new Edit { Start = 0, End = info.Duration, Exact = true }, false, 0, null, cancel.Token); Check(false, "cancel"); }
         catch (OperationCanceledException) { passed++; }
         Check(!Directory.GetFiles(work, "cancelled*").Any(), "cancel cleans up");
+        foreach (var t in info.Parts) t.Muted = false;
+        o = at("too big.mp4");                                     // the sound alone is bigger than this limit
+        try { Media.Export(clip, o, info, new Edit { Start = 0, End = info.Duration }, true, 0.05, null, none); Check(false, "too big: refused"); }
+        catch (Exception e) { Check(e.Message.Contains("too big"), "too big: refused, " + e.Message); }
+        Check(!Directory.GetFiles(work, "too big*").Any(), "too big: nothing left behind");
         Check(Media.Thumbnail(clip, at("thumb.jpg")) > 5 && new FileInfo(at("thumb.jpg")).Length > 1000, "thumbnail");
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;

@@ -33,7 +33,7 @@ Build output goes to `C:\Dev\build`, outside the repo.
 | `librarytests.exe <clip with five tracks> <work folder>` | Trimming, mixing and size fitting on a real clip |
 | `python tests/live.py` | Records a test game and inspects the clips |
 | `python tests/failures.py` | Crashes, freezes, blocked windows, missing drives |
-| `tests\LibraryUi.cs` (built as `libraryui.exe`) | The whole library window, on copies of clips, without touching the mouse or sound |
+| `tests\LibraryUi.cs` (built as `libraryui.exe`) | The whole library window, on copies of clips, without touching the mouse or sound. Make the clips first with `tests/ui_clips.sh <recorded clip> <any video>`, then run `python tests/discord.py --window C:\Dev\build\test-ui C:\Dev\build\shots`. Put `settings.ini.saved` back afterwards. |
 | `python tests/sync.py 40` | Sound and picture stay together for 40 minutes |
 | `python tests/launcher.py` | A browser that launched the game keeps its own sound track |
 | `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, and settings changed while recording |

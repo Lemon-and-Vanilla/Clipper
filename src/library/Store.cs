@@ -143,7 +143,7 @@ public static class ClipStore {
         if (File.Exists(to) && !string.Equals(to, c.Path, StringComparison.OrdinalIgnoreCase)) throw new Exception("There is already a clip with that name.");
         bool star = c.Favorite;
         if (star) SetFavorite(c, false);
-        File.Move(c.Path, to);
+        try { File.Move(c.Path, to); } catch { if (star) SetFavorite(c, true); throw; }     // a failed rename keeps the star
         try { EditStore.Move(c.Path, to); } catch { }             // the rename itself has happened; at worst the edits are forgotten
         c.Path = to;
         c.Name = name;
