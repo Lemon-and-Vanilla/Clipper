@@ -113,6 +113,7 @@ public partial class LibraryWindow {
     }
 
     public async Task<int> Work(string folder, string pictureFolder) {
+        if (!folder.StartsWith(@"C:\Dev\build\", StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("the clips folder must be under C:\\Dev\\build (this test renames and deletes clips), stopping"); return 1; }
         Silent = true; pictures = pictureFolder; Directory.CreateDirectory(pictures);
         if (!Settings.ClipsFolder.Equals(folder, StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("settings.ini points somewhere else, stopping"); return 1; }
         await Until(() => clips.Count > 0 && clips.All(c => c.Thumb != null), 20);

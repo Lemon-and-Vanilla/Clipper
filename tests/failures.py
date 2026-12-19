@@ -34,7 +34,8 @@ def end(g):
 
 settings()
 # A test copy of the tray app (its own window name), so the owner's running tray app is never started a second time or shown a menu.
-env = {**os.environ, "CLIPPER_TEST_NAME": "Failures"}
+os.environ["CLIPPER_TEST_NAME"] = "Failures"
+env = dict(os.environ)
 agent = subprocess.Popen([os.path.join(APP, "agent.exe")], env=env); time.sleep(2)
 try:
     only = sys.argv[1:]
@@ -52,7 +53,7 @@ try:
     if want("spam"):
         g, n = fresh(); time.sleep(8); n = len(log())
         for _ in range(8): hotkey(); time.sleep(0.15)
-        time.sleep(6); c = len(re.findall(r"recorder: saved", log()[n:])); ok("8 quick presses make 8 clips", c == 8, str(c)); end(g)
+        time.sleep(6); paths = re.findall(r"recorder: saved\t(.+?)\t", log()[n:]); c = len(set(paths)); ok("8 quick presses make 8 different clips", c == 8 and all(os.path.exists(p) for p in paths), str(c)); end(g)
     if want("resize"):
         g, n = fresh("--resize-at", "8", mode="window"); time.sleep(22); s = save()
         info, times, gaps, err = probe(s[0]); v = info["streams"][0]

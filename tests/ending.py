@@ -37,7 +37,7 @@ try:
         info, times, gaps, err = probe(m.group(1))
         ok("with the first game's last seconds", not err and float(m.group(2)) > 8, "%.1f s" % float(m.group(2)))
     n = len(log()); agent("--save-ending"); time.sleep(1)
-    ok("the ending is still held for a second save", bool(wait(r"recorder: saved", n, 15)) or "no longer held" in log()[n:])
+    ok("the ending is still held for a second save", bool(wait(r"recorder: saved", n, 15)))
     ok("the second game is still being recorded", "recorder ended" not in log()[n:])
     n = len(log()); second.kill(); second.wait(); time.sleep(0.5)
     ok("and its own ending isn't mixed up with the first", wait("target-closed", n, 10) is not None)

@@ -143,8 +143,9 @@ static void testBuffer() {
     const double now = t0 + 60 * 120 * 1000.0 / 60;
     auto held = buffer.snapshot(now - 30000, now);
     const size_t count = held.packets[kVideo].size();
+    held.packets[kVideo].front().packet->data[0] = 0x5A;                      // a mark that only a still-valid packet keeps
     for (int i = 0; i < 60 * 60; ++i) buffer.push(kVideo, now + i * 1000.0 / 60, fakePacket(1000, i % 60 == 0));
-    CHECK(held.packets[kVideo].size() == count && held.packets[kVideo].front().packet->data[0] == 0, "snapshot must outlive eviction");
+    CHECK(held.packets[kVideo].size() == count && held.packets[kVideo].front().packet->data[0] == 0x5A, "snapshot must outlive eviction");
     buffer.setKeep(10000);
     CHECK(buffer.seconds() < 11.1, "after shortening: %.2f s", buffer.seconds());
 
