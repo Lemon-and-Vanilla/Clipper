@@ -63,7 +63,6 @@ public static class Updates {
         }
         if (found != null) found[3] = signature;
         return found;
-        return null;
     }
 
     // For the tray app: one line, "update <version>", "none" or "check-failed <why>".
