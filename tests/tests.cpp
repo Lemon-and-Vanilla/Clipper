@@ -5,6 +5,8 @@
 #include "../src/recorder/pacer.h"
 #include "../src/recorder/resampler.h"
 
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <set>
 
@@ -143,14 +145,19 @@ static void testBuffer() {
     const double now = t0 + 60 * 120 * 1000.0 / 60;
     auto held = buffer.snapshot(now - 30000, now);
     const size_t count = held.packets[kVideo].size();
+    held.packets[kVideo].front().packet->data[0] = 0x5A;                      // a mark that only a still-valid packet keeps
     for (int i = 0; i < 60 * 60; ++i) buffer.push(kVideo, now + i * 1000.0 / 60, fakePacket(1000, i % 60 == 0));
-    CHECK(held.packets[kVideo].size() == count && held.packets[kVideo].front().packet->data[0] == 0, "snapshot must outlive eviction");
+    CHECK(held.packets[kVideo].size() == count && held.packets[kVideo].front().packet->data[0] == 0x5A, "snapshot must outlive eviction");
     buffer.setKeep(10000);
     CHECK(buffer.seconds() < 11.1, "after shortening: %.2f s", buffer.seconds());
 
     ReplayBuffer capped(120000, 1 << 20);                                     // the memory cap wins over the length
     for (int i = 0; i < 60 * 60; ++i) capped.push(kVideo, i * 1000.0 / 60, fakePacket(10000, i % 60 == 0));
     CHECK(capped.size() < (2 << 20), "%zu bytes", capped.size());
+
+    ReplayBuffer oneKey(120000, 1 << 20);                                     // an encoder that sends a single keyframe can't grow it without end
+    for (int i = 0; i < 60 * 60; ++i) oneKey.push(kVideo, i * 1000.0 / 60, fakePacket(10000, i == 0));
+    CHECK(oneKey.size() < (2 << 20), "one keyframe: %zu bytes", oneKey.size());
 }
 
 static void testNames() {
@@ -180,6 +187,9 @@ static void testGames() {
     is(L"D:\\SteamLibrary\\steamapps\\common\\wallpaper_engine\\wallpaper64.exe", L"", L"", NotGame, L"");
     is(L"D:\\SteamLibrary\\steamapps\\common\\Phasmophobia\\UnityCrashHandler64.exe", L"", L"", NotGame, L"");
     is(L"E:\\SteamLibrary\\steamapps\\common\\New Game\\game.exe", L"", L"", Game, L"New Game");
+    is(L"E:\\SteamLibrary\\steamapps\\common\\Crashlands\\Crashlands.exe", L"", L"", Game, L"Crashlands");       // "crash" in a game's own name
+    is(L"E:\\SteamLibrary\\steamapps\\common\\New Game\\crashpad_handler.exe", L"", L"", NotGame, L"");
+    is(L"E:\\SteamLibrary\\steamapps\\common\\New Game\\CrashReportClient.exe", L"", L"", NotGame, L"");
     is(L"C:\\XboxGames\\Halo Infinite\\Content\\HaloInfinite.exe", L"", L"", Game, L"Halo Infinite");
     is(L"C:\\Program Files\\Epic Games\\Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe", L"", L"", Game, L"Fortnite");
     is(L"C:\\Program Files\\Google\\Chrome\\chrome.exe", L"YouTube", L"", NotGame, L"");
@@ -189,6 +199,38 @@ static void testGames() {
     s.neverGames = {L"gmod.exe"};
     is(L"C:\\Indie\\MyGame-Win64-Shipping.exe", L"", L"", Game, L"MyGame");
     is(L"d:\\steamlibrary\\steamapps\\common\\GarrysMod\\bin\\win64\\gmod.exe", L"", L"", NotGame, L"");
+}
+
+static void testSettingsEdit() {
+    // The tray app holds an old copy while the library saves a new hotkey; the tray app's own change must not undo it.
+    const auto file = std::filesystem::temp_directory_path() / L"clipper-settings-test.ini";
+    Settings::testPath = file;
+    std::filesystem::remove(file);
+    Settings tray;
+    tray.hotkey = L"Alt+F8";
+    tray.save();
+    Settings library;
+    library.load();
+    library.hotkey = L"Ctrl+Shift+K";
+    library.save();
+    tray.edit([](Settings& s) { s.alwaysGames.push_back(L"mygame.exe"); });
+    Settings now;
+    now.load();
+    CHECK(now.hotkey == L"Ctrl+Shift+K", "the library's hotkey was lost: %ls", now.hotkey.c_str());
+    CHECK(now.alwaysGames.size() == 1 && now.alwaysGames[0] == L"mygame.exe", "the tray app's own change was lost");
+    CHECK(tray.alwaysGames.size() == 1, "the tray app doesn't show its own change");
+    {   // A folder with accents and kanji, and a key this version doesn't know, both survive another program's save.
+        Settings a; a.load(); a.clipsFolder = L"D:\\Clips \u00C9toile \u65E5\u672C";
+        a.save();
+        { std::ofstream add(file, std::ios::app | std::ios::binary); add << "from_a_newer_version=keep me\n"; }
+        Settings b; b.load(); b.hotkey = L"Alt+F9"; b.save();
+        Settings c; c.load();
+        CHECK(c.clipsFolder == L"D:\\Clips \u00C9toile \u65E5\u672C", "the folder name was damaged: %ls", c.clipsFolder.c_str());
+        std::ifstream in(file, std::ios::binary); std::string text((std::istreambuf_iterator<char>(in)), {});
+        CHECK(text.find("from_a_newer_version=keep me") != std::string::npos, "an unknown key was dropped");
+    }
+    std::filesystem::remove(file);
+    Settings::testPath.clear();
 }
 
 static void testOverlaps() {
@@ -212,6 +254,7 @@ int main() {
     testBuffer();
     testNames();
     testGames();
+    testSettingsEdit();
     testOverlaps();
     printf("%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;

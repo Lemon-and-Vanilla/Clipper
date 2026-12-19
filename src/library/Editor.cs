@@ -23,6 +23,7 @@ public partial class LibraryWindow {
     bool playing;
     Mpv player;
     string workName;                                               // the clip a save or send is working on
+    Clip workClip;
     CancellationTokenSource work, reading = new CancellationTokenSource();
     readonly DispatcherTimer remix = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
     // Edits are remembered on their own, a moment after the last change, so dragging doesn't write the file every frame.
@@ -88,8 +89,14 @@ public partial class LibraryWindow {
         Dispatcher.BeginInvoke(new Action(() => {                  // after layout, when the video area exists
             if (Find<Border>("PlayerHost").Child != host) return;  // another clip was opened meanwhile, with its own video area
             if (open == null || player != null || host.Handle == IntPtr.Zero) return;
-            try { player = new Mpv(host.Handle); } catch (Exception) { ShowResult("danger", "The player couldn't start. mpv.exe is missing from the app folder."); return; }
-            player.Changed += (name, value) => Dispatcher.BeginInvoke(new Action(() => PlayerChanged(name, value)));
+            Mpv started;
+            try { started = player = new Mpv(host.Handle); } catch (Exception) { ShowResult("danger", "The player couldn't start. mpv.exe is missing from the app folder."); return; }
+            player.Changed += (name, value) => Dispatcher.BeginInvoke(new Action(() => {
+                if (name != "exited") { PlayerChanged(name, value); return; }
+                if (player != started) return;                      // closed with the editor, as it should
+                player.Dispose(); player = null;                    // it died (a graphics driver reset, say): the next clip starts a new one
+                ShowResult("danger", "The player stopped. Open the clip again to play it.");
+            }));
             player.Observe("time-pos");
             player.Observe("pause");
             if (Silent) player.Set("mute", true);
@@ -333,6 +340,7 @@ public partial class LibraryWindow {
 
         work = new CancellationTokenSource();
         workName = clip.Named ? clip.Name : clip.Game + " · " + clip.When;
+        workClip = clip;
         ShowResult(null, null);
         Find<TextBlock>("DiscordNote").Visibility = Visibility.Hidden;
         Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = false;
@@ -365,7 +373,7 @@ public partial class LibraryWindow {
         if (open == null) { ShowWorkNote(color, workName + ": " + message); return; }
         Find<StackPanel>("WorkNote").Visibility = Visibility.Collapsed;   // back in the editor (after a rename): the result shows here
         Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = info != null;
-        ShowResult(color, message);                                // even if another clip has been opened since
+        ShowResult(color, open == clip ? message : workName + ": " + message);       // even if another clip has been opened since: then it says which one
     }
 
     static bool Silent = false;                                    // for tests: no sound, and the clipboard is left alone
@@ -381,6 +389,7 @@ public partial class LibraryWindow {
         DeleteNow();
     }
     void DeleteNow() {
+        if (work != null && open.Path == workClip.Path) { ShowResult("danger", "Not deleted: this clip is being saved or sent. Wait for that to finish, or press Cancel."); return; }
         string path = open.Path;
         // With the clip list showing, carry on with the next clip instead of leaving the editor.
         var list = DrawerOpen ? DrawerClips().ToList() : new List<Clip>();

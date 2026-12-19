@@ -25,9 +25,13 @@ struct Settings {
     std::wstring sendHotkey = L"Alt+D";         // sends the clip that was just saved
     std::map<std::string, std::wstring> others;  // settings only the library knows, kept as they are
 
-    void load();
-    void save() const;
+    bool load();                                // false: the file is there but can't be read now (locked); nothing was changed
+    bool save() const;
+    // Changes one thing in the file as it is now, not as this copy last saw it, so a setting the library saved
+    // a moment ago isn't written over. The change is also applied here, so it shows at once.
+    template <class Change> void edit(Change change) { Settings fresh; if (!fresh.load()) fresh = *this; change(fresh); fresh.save(); change(*this); }
     static std::filesystem::path path();
+    static inline std::filesystem::path testPath;   // tests point this at a file of their own
 };
 
 bool listHas(const std::vector<std::wstring>& list, const std::wstring& name);   // ignores upper/lower case

@@ -12,7 +12,7 @@ $f.StartPosition = "Manual"; $f.Left = 40; $f.Top = 40; $f.BackColor = [Drawing.
 if ($case -like "*minimized*") { $f.WindowState = "Minimized" }
 $t = New-Object Windows.Forms.Timer; $t.Interval = 100; $script:n = 0
 $t.Add_Tick({ $script:n++
-  if ($script:n -le 100 -and $case -ne "minimized") { $f.BackColor = [Drawing.Color]::FromArgb(($script:n * 20) % 255, 60, 80) }
+  if (($script:n -le 100 -or ($case -eq "minimized-then-shown" -and $script:n -le 300)) -and $case -ne "minimized") { $f.BackColor = [Drawing.Color]::FromArgb(($script:n * 20) % 255, 60, 80) }
   if ($script:n -eq 100 -and $case -eq "resize") { $f.Width = 900; $f.Height = 560 }      # then nothing changes
   if ($script:n -eq 100 -and $case -eq "minimized-then-shown") { $f.WindowState = "Normal" }
   if ($script:n -ge 400) { $f.Close() } }.GetNewClosure())
@@ -41,10 +41,16 @@ def run(case, seconds):
 
 lines, alive = run("minimized", 12)
 ok("no picture is reported", ["picture", "none"] in lines and alive)
-lines, alive = run("minimized-then-shown", 16)
+lines, alive = run("minimized-then-shown", 22)
 ok("and cleared when it appears", ["picture", "none"] in lines and ["picture", "ok"] in lines)
 lines, alive = run("resize", 28)
 ok("a resize, then a still window, keeps recording", alive and not any(l[0] == "error" for l in lines), str([l for l in lines if l[0] == "error"]))
+
+# A laptop whose first graphics chip has no encoder: Windows' pick is played by a software device, and recording must move to a real chip.
+os.environ["CLIPPER_TEST_FIRST_SOFTWARE"] = "1"
+lines, alive = run("plain", 8)
+del os.environ["CLIPPER_TEST_FIRST_SOFTWARE"]
+ok("a first chip without an encoder falls back to another", alive and any(l[0] == "ready" for l in lines) and not any(l[0] == "error" for l in lines), str(lines[:3]))
 
 ini = APP + r"\settings.ini"; kept = open(ini, encoding="utf-8").read() if os.path.exists(ini) else None
 game = subprocess.Popen([GAME, "--mode", "windowed", "--load", "300", "--cap", "60", "--seconds", "60"], stdout=subprocess.DEVNULL)

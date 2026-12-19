@@ -34,7 +34,7 @@ public static class Setup {
     static int Main(string[] all) {
         bool yes = all.Contains("--yes");
         var args = all.Where(a => a != "--yes").ToArray();
-        string mode = args.Length > 0 ? args[0] : "--install";
+        string mode = args.Length > 0 ? args[0] : Path.GetFileName(Environment.GetCommandLineArgs()[0]).Equals("uninstall.exe", StringComparison.OrdinalIgnoreCase) ? "--uninstall" : "--install";     // double-clicked uninstall.exe uninstalls
         string folder = (args.Length > 1 ? Path.GetFullPath(args[1]) : mode == "--uninstall" ? AppDomain.CurrentDomain.BaseDirectory
                       : Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Programs", "Clipper")).TrimEnd('\\');
         if (mode == "--to") mode = "--install";
@@ -112,7 +112,11 @@ public static class Setup {
                     catch (UnauthorizedAccessException) { if (i == 50) throw; Thread.Sleep(200); }
                 }
                 done.Add(to);
-                File.Move(from, to);
+                for (int i = 0; ; i++) {                          // antivirus often holds a program it has just seen written
+                    try { File.Move(from, to); break; }
+                    catch (IOException) { if (i == 50) throw; Thread.Sleep(200); }
+                    catch (UnauthorizedAccessException) { if (i == 50) throw; Thread.Sleep(200); }
+                }
             }
         } catch {
             foreach (var to in Enumerable.Reverse(done))
@@ -165,9 +169,15 @@ public static class Setup {
     public static void Uninstall(string folder) {
         if (!File.Exists(Path.Combine(folder, "agent.exe")) || !File.Exists(Path.Combine(folder, "uninstall.exe"))) throw new Exception("Clipper isn't installed in " + folder + ".");
         StopClipper(folder);
-        using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true)) if (k != null) k.DeleteValue(Name, false);
-        Registry.CurrentUser.DeleteSubKeyTree(UninstallKey + Name, false);
-        if (File.Exists(Shortcut)) File.Delete(Shortcut);
+        // Another copy (a build folder's uninstall.exe, say) must not take the real install's entries with it.
+        bool ours;
+        using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey + Name)) ours = k != null && string.Equals(((k.GetValue("InstallLocation") as string) ?? "").TrimEnd('\\'), folder, StringComparison.OrdinalIgnoreCase);
+        using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+            if (k != null && string.Equals(k.GetValue(Name) as string, "\"" + Path.Combine(folder, "agent.exe") + "\"", StringComparison.OrdinalIgnoreCase)) k.DeleteValue(Name, false);
+        if (ours) {
+            Registry.CurrentUser.DeleteSubKeyTree(UninstallKey + Name, false);
+            if (File.Exists(Shortcut)) File.Delete(Shortcut);
+        }
         foreach (var f in new[] { "agent.exe", "recorder.exe", "library.exe", "ffmpeg.exe", "ffprobe.exe", "mpv.exe", "version.txt" }.Select(n => Path.Combine(folder, n))
                           .Concat(Directory.GetFiles(folder, "*.dll")).Concat(Directory.GetFiles(folder, "*.replaced")))
             try { File.Delete(f); } catch { }

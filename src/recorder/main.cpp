@@ -8,6 +8,8 @@
 #include "video.h"
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstring>
 #include <condition_variable>
 #include <deque>
 #include <iostream>
@@ -244,7 +246,13 @@ static int run(const Arguments& args) {
         if (noPicture != toldNoPicture) { say(noPicture ? "picture\tnone" : "picture\tok"); toldNoPicture = noPicture; }
 
         // The encoder stopped producing anything: end now, and the tray app starts a fresh recorder.
-        if (buffer.newestTime(kVideo) > 0 && now - buffer.newestTime(kVideo) > 8000) { say("error\tvideo stalled"); code = 4; break; }
+        if (buffer.newestTime(kVideo) > 0 && now - buffer.newestTime(kVideo) > 8000) {
+            say("error\tvideo stalled"); code = 4;
+            // Leaving waits for the video thread, which is the one that may be stuck in the driver. The tray app only
+            // restarts a recorder that has ended, and this one would keep answering "status", so end it regardless.
+            std::thread([] { Sleep(10000); TerminateProcess(GetCurrentProcess(), 4); }).detach();
+            break;
+        }
 
         if (audio && now - clockStart > 5000) {
             // Noise gates send pure silence whenever nobody talks, so a quiet mic only looks wrong after a long time.
@@ -282,6 +290,14 @@ int wmain(int argc, wchar_t** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);          // never show a crash box over a game
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     av_log_set_level(AV_LOG_ERROR);
+    // FFmpeg says why an encoder won't start (old driver, too many encoder sessions). Keep that in the log.
+    av_log_set_callback([](void*, int level, const char* format, va_list args) {
+        if (level > AV_LOG_ERROR) return;
+        char text[512];
+        vsnprintf(text, sizeof text, format, args);
+        for (size_t n = strlen(text); n > 0 && (text[n - 1] == '\n' || text[n - 1] == '\r'); text[--n] = 0) {}
+        if (text[0]) logLine("ffmpeg: %s", text);
+    });
     // Two helpers for the settings window, which run next to a recording without touching its log.
     if (argc > 1 && std::wstring(argv[1]) == L"--list-mics") {
         for (auto& m : listMicrophones()) std::cout << utf8(m.name) << "\t" << m.isDefault << "\n";

@@ -39,7 +39,8 @@ Build output goes to `C:\Dev\build`, outside the repo.
 | `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, and settings changed while recording |
 | `python tests/discord.py` | Sending clips to a channel, against a stand-in for Discord on this PC |
 | `python tests/fps_cost.py` | FPS lost to recording |
-| `python tests/updates.py` | Installing, updating from a stand-in for GitHub, and uninstalling a test copy. Run `package.ps1 -Release` first. |
+| `python tests/ending.py` | A game closes and another opens inside the minute: the menu still saves the first game's ending. Quit the owner's tray app first only if you want to see the menu; this runs its own test copy |
+| `python tests/updates.py` | Installing, updating from a stand-in for GitHub, and uninstalling a test copy. Run `package.ps1 -Release` first (or set `CLIPPER_TEST_RELEASE` to a folder made with `-ReleaseFolder` and `-KeyFolder`, which skips the real key; one check, "signed with the key built into Clipper", then fails on purpose). |
 
 The Python tests open windows and move the mouse, so don't use the PC while they run. They only send input to their own windows.
 
@@ -49,7 +50,7 @@ The Python tests open windows and move the mouse, so don't use the PC while they
 2. Run `package.ps1 -Release`. It makes `C:\Dev\build\release\Clipper-Setup.exe` and signs it with the owner's update key, which gives `Clipper-Setup.exe.sig`.
 3. On GitHub, make a release with the tag `v1.1.0` and attach both files, named exactly `Clipper-Setup.exe` and `Clipper-Setup.exe.sig`.
 
-Installed copies only install an update whose signature matches the key built into them (`UpdateKey` in `src/library/Updates.cs`). The key itself is in a "Clipper Key" folder in the owner's user folder, made by `signing-key.ps1 -New`, and only works for that Windows account on that PC. If that PC is reset, `signing-key.ps1 -Restore <backup file>` puts it back from the password-protected backup. Without it, installed copies can't be updated.
+The signature covers the version as well as the file, so the tag must be exactly `v` plus the number in `version.txt`, and an old signed Setup.exe can't be passed off under a newer tag. Installed copies only install an update whose signature matches the key built into them (`UpdateKey` in `src/library/Updates.cs`). The key itself is in a "Clipper Key" folder in the owner's user folder, made by `signing-key.ps1 -New`, and only works for that Windows account on that PC. If that PC is reset, `signing-key.ps1 -Restore <backup file>` puts it back from the password-protected backup. Without it, installed copies can't be updated.
 
 Installed copies find it within a day. A release is public: only the owner publishes one.
 

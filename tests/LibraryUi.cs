@@ -113,6 +113,7 @@ public partial class LibraryWindow {
     }
 
     public async Task<int> Work(string folder, string pictureFolder) {
+        if (!folder.StartsWith(@"C:\Dev\build\", StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("the clips folder must be under C:\\Dev\\build (this test renames and deletes clips), stopping"); return 1; }
         Silent = true; pictures = pictureFolder; Directory.CreateDirectory(pictures);
         if (!Settings.ClipsFolder.Equals(folder, StringComparison.OrdinalIgnoreCase)) { Console.WriteLine("settings.ini points somewhere else, stopping"); return 1; }
         await Until(() => clips.Count > 0 && clips.All(c => c.Thumb != null), 20);
@@ -128,6 +129,29 @@ public partial class LibraryWindow {
         Find<TextBox>("Search").Text = "nothing like this"; await Task.Delay(100);
         Ok("empty message", Find<StackPanel>("Empty").Visibility == Visibility.Visible);
         Find<TextBox>("Search").Text = "";
+        // A clips folder on a drive that isn't there says so, instead of "No clips yet".
+        string realFolder = Settings.Get("clips_folder", ""), missing = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".Select(l => l + @":\").First(d => !Directory.Exists(d)) + "Clips";
+        Settings.Set("clips_folder", missing); Reload();
+        Ok("a missing drive is named", await Until(() => clips.Count == 0 && Find<TextBlock>("EmptyTitle").Text == "Clips folder not found" && Find<TextBlock>("EmptyText").Text.Contains(missing)), Find<TextBlock>("EmptyTitle").Text);
+        Settings.Set("clips_folder", realFolder); Reload();
+        await Until(() => clips.Count == all);
+
+        // Half-made files from a save that was stopped are swept; one that is being written right now is left.
+        string leftOld = Path.Combine(realFolder, "Roblox", "left behind (edited).mp4.partial"), leftNew = Path.Combine(realFolder, "Roblox", "in progress.mp4.partial");
+        File.WriteAllText(leftOld, "x"); File.SetLastWriteTime(leftOld, DateTime.Now.AddHours(-1)); File.WriteAllText(leftNew, "x");
+        ClipStore.SweepUnfinished(realFolder);
+        Ok("a stopped save's leftover is swept, a running one isn't", !File.Exists(leftOld) && File.Exists(leftNew));
+        File.Delete(leftNew);
+
+        Ok("versions compare number by number", Updates.Newer("1.10.0", "1.9.2") && Updates.Newer("v2", "1.9.9") && !Updates.Newer("1.0", "1.0.0") && !Updates.Newer("1.0.0", "1.0.1") && Updates.Newer("1.0.0.1", "1.0.0"));
+        // A clip ffmpeg can't make a picture of is tried once, and leaves no half-made file behind.
+        string junkFolder = Path.Combine(Path.GetTempPath(), "clipper-junk-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+        Directory.CreateDirectory(junkFolder); File.WriteAllText(Path.Combine(junkFolder, "Broken 2026-12-01 10-00-00.mp4"), "this is not a video");
+        var junk = ClipStore.Scan(junkFolder).Single();
+        bool threw = false; try { ClipStore.MakeThumb(junk); } catch (Exception) { threw = true; }
+        var again = System.Diagnostics.Stopwatch.StartNew(); ClipStore.MakeThumb(junk); again.Stop();
+        Ok("a clip with no picture is tried once, not on every redraw", threw && junk.Thumb == null && again.ElapsedMilliseconds < 50 && !Directory.GetFiles(Path.Combine(Data.Folder, "thumbs"), "*.tmp.jpg").Any(), again.ElapsedMilliseconds + " ms");
+        Directory.Delete(junkFolder, true);
 
         var first = clips.First(c => c.Game == "Roblox"); var second = clips.First(c => c.Game == "Minecraft");
         OpenClip(first);
@@ -199,7 +223,7 @@ public partial class LibraryWindow {
         var running = player;
         Find<ListBox>("DrawerList").SelectedItem = Find<ListBox>("DrawerList").Items.Cast<Clip>().First(c => c.Path == second.Path);
         Ok("picking a clip switches to it", await Until(() => open != null && open.Path == second.Path && info != null && position > 0.2) && player == running && from == 0 && DrawerOpen && crop == null && Shown("CropText") == "Crop");
-        Ok("the save finished anyway", await Until(() => work == null, 30) && Shown("ResultText").StartsWith("Saved"), Shown("ResultText"));
+        Ok("the save finished anyway", await Until(() => work == null, 30) && Shown("ResultText").Contains(": Saved as"), Shown("ResultText"));      // another clip is open, so the message names the one it is about
         string edited = Path.Combine(Path.GetDirectoryName(first.Path), first.Name + " (edited).mp4");
         var made = File.Exists(edited) ? Media.Read(edited) : null;
         Ok("edited copy is right", made != null && Math.Abs(made.Duration - length / 2) < 0.1 && made.Tracks.Count == 5, made == null ? "missing" : made.Duration + " s");
@@ -246,6 +270,17 @@ public partial class LibraryWindow {
         Ok("a clip in use elsewhere is kept, with a message", File.Exists(gone) && open.Path == gone && Shown("ResultText").StartsWith("Not deleted"), Shown("ResultText"));
         DeleteNow();                                               // straight away, while the clip is still being read
         Ok("delete moves on to the next clip", !File.Exists(gone) && open != null && open.Path != gone && await Until(() => info != null));
+        string saving = open.Path; Export(Goal.Save); bool started = work != null;
+        DeleteNow();
+        Ok("a clip that is being saved isn't deleted, and the message says why", started && File.Exists(saving) && Shown("ResultText").Contains("being saved"), Shown("ResultText"));
+        if (work != null) work.Cancel();
+        await Until(() => work == null);
+        // A player that dies (a graphics driver reset, say) is noticed and the next clip gets a new one.
+        string ourMpv = Path.Combine(Media.Folder, "mpv.exe");
+        foreach (var m in System.Diagnostics.Process.GetProcessesByName("mpv")) { try { if (string.Equals(m.MainModule.FileName, ourMpv, StringComparison.OrdinalIgnoreCase)) m.Kill(); } catch { } }
+        Ok("a player that dies is noticed", await Until(() => player == null && Shown("ResultText").StartsWith("The player stopped")), Shown("ResultText"));
+        OpenClip(clips.First(c => c.Path != open.Path));
+        Ok("and the next clip gets a new player", await Until(() => player != null && info != null && position > 0.2));
         Width = MinWidth; Height = MinHeight; await Task.Delay(300); await Picture("7-small");
         Width = Math.Min(1900, Room.Width - 20); Height = Math.Min(960, Room.Height - 20); ShowDrawer(false); await Task.Delay(300); await Picture("8-large"); await Task.Delay(1500); await Picture("8b-large-later");
         Ok("the picture shows after quick switching", ScreenPicture("8c-large-screen"));

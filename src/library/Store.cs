@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 public static class Data {
@@ -24,25 +25,35 @@ public class Settings {
     readonly Dictionary<string, string> values = new Dictionary<string, string>();
     public Settings() { Load(); }
     // Read fresh each time, because the tray app can change it too.
-    public void Load() {
+    public bool Load() {
+        if (!File.Exists(FilePath)) { values.Clear(); return true; }
+        string[] lines;
+        // Opened so that the tray app can swap the file while it is being read, and kept as it was if that still fails.
+        try { using (var s = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(s, Encoding.UTF8)) lines = r.ReadToEnd().Split('\n'); }
+        catch (IOException) { return false; }
         values.Clear();
-        if (!File.Exists(FilePath)) return;
-        foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8)) {
+        foreach (var raw in lines) {
+            var line = raw.TrimEnd('\r');
             int eq = line.IndexOf('=');
             if (eq > 0 && line[0] != '#') values[line.Substring(0, eq)] = line.Substring(eq + 1);
         }
+        return true;
     }
     public string Get(string key, string otherwise) { string v; return values.TryGetValue(key, out v) ? v : otherwise; }
     public double Get(string key, double otherwise) { double v; return double.TryParse(Get(key, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : otherwise; }
     public bool Get(string key, bool otherwise) { return Get(key, otherwise ? "1" : "0") == "1"; }
     public List<string> List(string key) { return Get(key, "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries).ToList(); }
     public void Set(string key, string value) {
-        Load();
+        for (int i = 0; !Load(); i++) { if (i == 10) throw new IOException("settings.ini is busy"); Thread.Sleep(50); }     // never rewrite it from values that weren't read
         values[key] = value.Replace("\r", "").Replace("\n", "");
         var text = new StringBuilder("# Clip recorder settings. Lists are separated by |\n");
         foreach (var v in values) text.Append(v.Key).Append('=').Append(v.Value).Append('\n');
-        File.WriteAllText(FilePath + ".new", text.ToString(), new UTF8Encoding(false));
-        if (File.Exists(FilePath)) File.Replace(FilePath + ".new", FilePath, null); else File.Move(FilePath + ".new", FilePath);
+        // A name of its own: the tray app writes settings.ini.tray, so the two can't write one file at once.
+        File.WriteAllText(FilePath + ".lib", text.ToString(), new UTF8Encoding(false));
+        for (int tries = 1; ; tries++) {
+            try { if (File.Exists(FilePath)) File.Replace(FilePath + ".lib", FilePath, null); else File.Move(FilePath + ".lib", FilePath); return; }
+            catch (IOException) { if (tries >= 10) throw; System.Threading.Thread.Sleep(50); }     // the tray app has it open for a moment
+        }
     }
     public void Set(string key, double value) { Set(key, value.ToString("0.###", CultureInfo.InvariantCulture)); }
     public void Set(string key, bool value) { Set(key, value ? "1" : "0"); }
@@ -80,17 +91,28 @@ public class Clip {
 public static class ClipStore {
     static readonly string ThumbFolder = Path.Combine(Data.Folder, "thumbs"), FavoritesFile = Path.Combine(Data.Folder, "favorites.txt");
     static readonly HashSet<string> favorites = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    static Dictionary<string, string> thumbs;                 // key -> file. The clip's length is part of the file name.
+
+    // A save or send that was stopped when the window closed (or the library crashed) can leave a half-made file.
+    // This is the only library window, so anything unfinished and not touched for 5 minutes is the leftover of an earlier run.
+    public static void SweepUnfinished(string folder) {
+        try {
+            if (!Directory.Exists(folder)) return;
+            foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*.mp4.partial", SearchOption.AllDirectories))
+                if (DateTime.Now - f.LastWriteTime > TimeSpan.FromMinutes(10)) try { f.Delete(); } catch { }
+        } catch (Exception) { }
+    }
 
     public static List<Clip> Scan(string folder) {
         Directory.CreateDirectory(ThumbFolder);
         lock (favorites) if (favorites.Count == 0 && File.Exists(FavoritesFile)) foreach (var l in File.ReadAllLines(FavoritesFile)) if (l != "") favorites.Add(l);
-        thumbs = new Dictionary<string, string>();
+        var thumbs = new Dictionary<string, string>();               // key -> file. The clip's length is part of the file name. Local: scans can overlap.
         foreach (var t in Directory.EnumerateFiles(ThumbFolder, "*.jpg")) { var n = Path.GetFileNameWithoutExtension(t); int dash = n.IndexOf('-'); if (dash > 0) thumbs[n.Substring(0, dash)] = t; }
         var clips = new List<Clip>();
         if (!Directory.Exists(folder)) return clips;
         var root = new DirectoryInfo(folder);
-        foreach (var dir in new[] { root }.Concat(root.EnumerateDirectories())) {
+        List<DirectoryInfo> subfolders;
+        try { subfolders = root.EnumerateDirectories().ToList(); } catch (Exception) { subfolders = new List<DirectoryInfo>(); }     // one unreadable folder shouldn't empty the library
+        foreach (var dir in new[] { root }.Concat(subfolders)) {
             IEnumerable<FileInfo> files;
             try { files = dir.EnumerateFiles("*.mp4").ToList(); } catch (Exception) { continue; }     // no permission: skip it
             foreach (var f in files) {
@@ -120,12 +142,17 @@ public static class ClipStore {
         if (int.TryParse(n.Substring(n.IndexOf('-') + 1), out ms)) c.Seconds = ms / 1000.0;
         c.Thumb = file;
     }
+    static readonly HashSet<string> failedThumbs = new HashSet<string>();     // clips ffmpeg couldn't make a picture of, so each card rebuild doesn't try again
     public static void MakeThumb(Clip c) {
         if (c.Thumb != null) return;
-        string temp = Path.Combine(ThumbFolder, Guid.NewGuid().ToString("N") + ".tmp.jpg");
         var edits = c.Edits;
-        double seconds = edits == null ? Media.Thumbnail(c.Path, temp) : Media.Thumbnail(c.Path, temp, edits.Start + Math.Min(0.5, Math.Max(0, edits.End - edits.Start) / 2), edits.Crop);
-        string key = ThumbKey(c, edits), final = Path.Combine(ThumbFolder, key + "-" + (int)(seconds * 1000) + ".jpg");
+        string key = ThumbKey(c, edits);
+        lock (failedThumbs) if (failedThumbs.Contains(key)) return;
+        string temp = Path.Combine(ThumbFolder, Guid.NewGuid().ToString("N") + ".tmp.jpg");
+        double seconds;
+        try { seconds = edits == null ? Media.Thumbnail(c.Path, temp) : Media.Thumbnail(c.Path, temp, edits.Start + Math.Min(0.5, Math.Max(0, edits.End - edits.Start) / 2), edits.Crop); }
+        catch (Exception) { lock (failedThumbs) failedThumbs.Add(key); try { File.Delete(temp); } catch { } throw; }
+        string final = Path.Combine(ThumbFolder, key + "-" + (int)(seconds * 1000) + ".jpg");
         if (File.Exists(final)) File.Delete(temp); else File.Move(temp, final);
         // Pictures of earlier edits of this clip aren't needed any more.
         foreach (var old in Directory.GetFiles(ThumbFolder, Key(c) + "e*.jpg")) if (!old.Equals(final, StringComparison.OrdinalIgnoreCase)) try { File.Delete(old); } catch { }

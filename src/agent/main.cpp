@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr UINT WM_TRAY = WM_APP + 1, WM_RECORDER = WM_APP + 2, WM_FRONT = WM_APP + 3, WM_SHOWMENU = WM_APP + 4, WM_UPDATENOW = WM_APP + 5;
+constexpr UINT WM_TRAY = WM_APP + 1, WM_RECORDER = WM_APP + 2, WM_FRONT = WM_APP + 3, WM_SHOWMENU = WM_APP + 4, WM_UPDATENOW = WM_APP + 5, WM_SAVEENDING = WM_APP + 6;
 constexpr int kHotkey = 1, kSendHotkey = 2, kTick = 1, kOfferEnds = 2;
 constexpr int kOfferMs = 10000;
 
@@ -48,6 +48,10 @@ struct App {
     Target target, manual;
     std::unique_ptr<RecorderProcess> recorder;
     std::atomic<int> retiring{0};                      // old recorders still finishing a save
+    // The last minute of a game that closed, still held by its recorder after another game has taken over.
+    std::unique_ptr<RecorderProcess> ending;
+    std::wstring endingName;
+    double closedAt = 0;                               // when the game that is closing (or whose ending is held) closed
     int nextId = 1;
     bool ready = false, closing = false;               // closing: the game ended and its last minute is still held
     double startedAt = 0, lastStatus = 0, restartAt = 0, held = 0;
@@ -70,7 +74,7 @@ struct App {
     std::vector<uint8_t> goodSound, badSound;
 
     // New versions, from GitHub through library.exe. Off in a portable copy, which is updated by hand.
-    bool updatesOn = false, checking = false, downloading = false;
+    bool updatesOn = false, checking = false, downloading = false, updateTold = false;
     std::atomic<int> jobs{0};                          // library.exe jobs running (sends, checks): an update waits for them
     double nextCheck = 0;
     std::wstring update, updateFile;                   // the newer version, and its downloaded setup
@@ -177,7 +181,8 @@ State state() {
         if (app.noPicture) return {Light::Bad, L"No picture", app.target.name, L"Nothing has been recorded yet, because its window isn't showing anything. Is it minimized? Recording starts as soon as it appears."};
         if (app.blocked) return {Light::Bad, L"Picture blocked", detail, L"This app doesn't allow its picture to be recorded. Try borderless or windowed mode in the game's settings."};
         std::wstring problem;
-        if (app.onMonitorFallback) problem = L"This game blocks window recording, so the whole monitor is recorded instead.";
+        if (!app.hotkeyOk) problem = hotkeyLabel() + L" is used by another app, so the save key does nothing. Pick a different hotkey in Settings.";
+        else if (app.onMonitorFallback) problem = L"This game blocks window recording, so the whole monitor is recorded instead.";
         else if (app.micMissing) problem = L"No microphone was found. Everything else is being recorded.";
         else if (app.micFallback) problem = L"Your chosen mic isn't available, so another one is used.";
         else if (app.micSilent) problem = L"Your microphone has been silent for a while. Check that it isn't muted.";
@@ -246,7 +251,8 @@ fs::path programFolder() {
 }
 
 // Runs library.exe for one job (sending a clip, looking for updates) and returns the line it prints.
-std::string runLibrary(const std::wstring& arguments, const std::string& failed) {
+// A job that hangs (no network, a stuck window) is ended after limitMs, or an update would wait for it for ever.
+std::string runLibrary(const std::wstring& arguments, const std::string& failed, DWORD limitMs) {
     const std::string broken = failed + "\tThe library couldn't start.";
     const auto exe = programFolder() / L"library.exe";
     std::wstring command = L"\"" + exe.wstring() + L"\" " + arguments;
@@ -271,21 +277,27 @@ std::string runLibrary(const std::wstring& arguments, const std::string& failed)
     DeleteProcThreadAttributeList(start.lpAttributeList);
     if (!ok) return broken;
     CloseHandle(p.hThread);
-    CloseHandle(p.hProcess);
+    winrt::handle process{p.hProcess};
     write.close();
+    // In a job, so that ending it also ends ffmpeg and whatever else it started: one of them could hold the pipe open for ever.
+    winrt::handle job{CreateJobObjectW(nullptr, nullptr)};
+    if (job) { JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{}; limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+               SetInformationJobObject(job.get(), JobObjectExtendedLimitInformation, &limits, sizeof limits); AssignProcessToJobObject(job.get(), process.get()); }
+    std::thread watchdog([&] { if (WaitForSingleObject(process.get(), limitMs) == WAIT_TIMEOUT) { logLine("the library job %s took too long and was ended", utf8(arguments).c_str()); if (job) TerminateJobObject(job.get(), 1); else TerminateProcess(process.get(), 1); } });
     std::string said;
     char part[512];
     for (DWORD n = 0; ReadFile(read.get(), part, sizeof part, &n, nullptr) && n;) said.append(part, n);
+    watchdog.join();
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
     if (said.rfind("\xEF\xBB\xBF", 0) == 0) said.erase(0, 3);
-    return said.empty() ? failed + "\tThe library stopped unexpectedly." : said;
+    return said.empty() ? failed + "\tThe library stopped or took too long." : said;
 }
 
 // In the background; its line arrives like the recorder's.
-void runLibraryLater(std::wstring arguments, std::string failed) {
+void runLibraryLater(std::wstring arguments, std::string failed, DWORD limitMs) {
     ++app.jobs;
-    std::thread([arguments = std::move(arguments), failed = std::move(failed)] {
-        std::string result = runLibrary(arguments, failed);
+    std::thread([arguments = std::move(arguments), failed = std::move(failed), limitMs] {
+        std::string result = runLibrary(arguments, failed, limitMs);
         --app.jobs;
         { std::lock_guard lock(app.eventLock); app.events.push_back({0, std::move(result), false, 0}); }
         PostMessageW(app.window, WM_RECORDER, 0, 0);
@@ -300,7 +312,7 @@ void startUpdate() {
     if (playing()) { notify(Light::Idle, L"Update after playing", L"Clipper won't update while a game is being recorded. Try again when you're done."); return; }
     app.downloading = true;
     notify(Light::Idle, L"Downloading Clipper " + app.update, L"It restarts by itself when it's ready.", {}, 2500);
-    runLibraryLater(L"--download-update", "download-failed");
+    runLibraryLater(L"--download-update", "download-failed", 15 * 60000);
 }
 
 // The downloaded setup quits this copy, replaces this folder's programs and starts the new tray app.
@@ -325,17 +337,36 @@ void sendOffered() {
     if (clip.empty()) return;
     endOffer();
     notify(Light::Idle, L"Sending to Discord", L"You can keep playing.", {}, 2500);
-    runLibraryLater(L"--send \"" + clip + L"\"", "send-failed");
+    runLibraryLater(L"--send \"" + clip + L"\"", "send-failed", 30 * 60000);
 }
 
 // ---------------------------------------------------------------- recorder
 
+void retire(std::unique_ptr<RecorderProcess>& recorder) {
+    if (!recorder) return;                             // it may be finishing a save, so don't wait for it here
+    ++app.retiring;
+    std::thread([old = recorder.release()] { delete old; --app.retiring; }).detach();
+}
+
 void stopRecorder() {
-    if (app.recorder) {                                // it may be finishing a save, so don't wait for it here
-        ++app.retiring;
-        std::thread([old = app.recorder.release()] { delete old; --app.retiring; }).detach();
-    }
+    retire(app.recorder);
     app.ready = app.closing = app.noPicture = false;
+}
+
+// A game closed and another opened inside the minute its recorder still holds. That recorder carries on by itself
+// until its minute is up, and the menu offers to save what it holds.
+void keepEnding() {
+    if (!(app.closing && app.ready && app.recorder && app.target.kind == Target::Game)) return;    // otherwise a held ending stays as it is
+    retire(app.ending);
+    app.ending = std::move(app.recorder);
+    app.endingName = app.target.name;
+    logLine("keeping the ending of %s", utf8(app.endingName).c_str());
+}
+
+void saveEnding() {
+    if (!app.ending || !app.ending->send("save")) { play(app.badSound); notify(Light::Bad, L"Clip not saved", L"That ending is no longer held."); return; }
+    app.saves.push_back(nowMs());
+    play(app.goodSound);
 }
 
 std::wstring quoted(std::wstring s) {
@@ -370,6 +401,7 @@ void startRecorder() {
 
 void setTarget(Target t) {
     if (t.same(app.target) && !app.closing && (app.recorder || app.restartAt > 0)) return;
+    if (t.kind == Target::Game) keepEnding();
     app.target = std::move(t);
     app.failures = 0;
     app.lastError.clear();
@@ -400,6 +432,8 @@ void handle(const Event& e) {
     const std::string kind = part.empty() ? "" : part[0];
     if (kind != "status" && !e.ended) logLine("recorder: %s", e.line.c_str());
 
+    if (e.ended && app.ending && app.ending->id == e.id) { logLine("the held ending is gone"); retire(app.ending); }
+
     // Saves are reported even if a newer recorder has taken over since.
     if (kind == "saved" && part.size() >= 3) {
         if (!app.saves.empty()) app.saves.pop_front();
@@ -419,10 +453,11 @@ void handle(const Event& e) {
         app.checking = false;
         const std::wstring version = wide(part[1]);
         logLine("version %s is available", part[1].c_str());
-        if (version != app.update && !playing()) notify(Light::Idle, L"Clipper " + version + L" is ready", L"Click here or open the tray menu to update. It takes a few seconds.", [] { startUpdate(); });
+        if (version != app.update) app.updateTold = false;        // tick() tells the owner once no game is on
         app.update = version;
     } else if (kind == "none" || kind == "check-failed") {
         app.checking = false;
+        if (kind == "none" && app.updateFile.empty() && !app.downloading) app.update.clear();      // a release that was taken down
         if (kind == "check-failed") app.nextCheck = nowMs() + 3600 * 1000.0;     // offline at sign-in, say: try again in an hour
         if (kind == "check-failed") logLine("update check failed: %s", part.size() > 1 ? part[1].c_str() : "");
     } else if (kind == "downloaded" && part.size() > 1) {
@@ -460,6 +495,7 @@ void handle(const Event& e) {
     } else if (kind == "error") app.lastError = part.size() > 1 ? part[1] : "";
     else if (kind == "target-closed") {
         app.closing = true;
+        app.closedAt = nowMs();
         if (app.manual.kind == Target::Window) app.manual = {};
     } else if (kind == "fallback") {
         app.onMonitorFallback = true;
@@ -545,8 +581,9 @@ void loadSettings(bool first) {
     const auto time = fs::last_write_time(Settings::path(), e);
     if (!first && (e || time == app.settingsTime)) return;
     const Settings old = app.settings;
-    app.settings = Settings();
-    app.settings.load();
+    Settings next;
+    if (!next.load() && !first) return;                                // locked for a moment: keep what we have and look again in 2 s
+    app.settings = std::move(next);
     if (first && e) app.settings.save();
     app.settingsTime = fs::last_write_time(Settings::path(), e);
     if (first || old.hotkey != app.settings.hotkey) {
@@ -562,6 +599,7 @@ void loadSettings(bool first) {
     if (app.recorder && (old.clipSeconds != app.settings.clipSeconds || old.clipsFolder != app.settings.clipsFolder || old.mic != app.settings.mic ||
         old.micFallback != app.settings.micFallback || old.voiceApps != app.settings.voiceApps || old.ignoreApps != app.settings.ignoreApps || old.volumeGame != app.settings.volumeGame ||
         old.volumeMic != app.settings.volumeMic || old.volumeVoice != app.settings.volumeVoice || old.volumeOther != app.settings.volumeOther)) app.recorder->send("reload");
+    if (old.clipsFolder != app.settings.clipsFolder) app.savedElsewhere = false;      // a new folder gets its own chance
     if (app.target.kind == Target::Game && listHas(app.settings.neverGames, app.target.exe)) setTarget({});
     updateTray();
 }
@@ -589,9 +627,14 @@ void tick() {
     if (app.updatesOn && !app.checking && nowMs() >= app.nextCheck) {
         app.checking = true;
         app.nextCheck = nowMs() + 24 * 3600 * 1000.0;
-        runLibraryLater(L"--check-update", "check-failed");
+        runLibraryLater(L"--check-update", "check-failed", 2 * 60000);
     }
     if (!app.updateFile.empty() && !playing() && app.jobs == 0) installUpdate();
+    if (!app.update.empty() && !app.updateTold && !playing() && app.updateFile.empty() && !app.downloading) {
+        app.updateTold = true;                                         // a check that landed mid-game is announced after it, not never
+        notify(Light::Idle, L"Clipper " + app.update + L" is ready", L"Click here or open the tray menu to update. It takes a few seconds.", [] { startUpdate(); });
+    }
+    if (app.ending && nowMs() - app.closedAt > 90000) retire(app.ending);      // its minute ended long ago and it didn't go
     if (!app.saves.empty() && nowMs() - app.saves.front() > 60000) { app.saves.pop_front(); notify(Light::Bad, L"Clip not saved", L"Saving took too long. Is the drive busy or disconnected?"); }
     look();
     updateTray();
@@ -624,6 +667,7 @@ std::vector<OpenWindow> openWindows() {
 
 std::wstring withoutExe(std::wstring n) { if (n.size() > 4 && _wcsicmp(n.c_str() + n.size() - 4, L".exe") == 0) n.resize(n.size() - 4); return n; }
 
+bool g_previewEnding = false;                                          // --menu-preview: show the row for a held ending
 std::optional<State> g_preview;                                        // --menu-preview: a made-up status
 
 // Option A of the 2026-12 redesign: the status, one Save button, what to record as three side-by-side
@@ -661,7 +705,7 @@ FlyoutContent menu() {
     add(row(Row::Segment, Icon::Gamepad, L"Games", L"", shown == P::None, [] {
         app.picking = P::None;
         if (app.manual.kind != Target::None) { app.manual = {}; setTarget({}); }
-        if (!app.settings.autoStart) { app.settings.autoStart = true; app.settings.save(); }
+        if (!app.settings.autoStart) app.settings.edit([](Settings& s) { s.autoStart = true; });
     }, true));
     add(row(Row::Segment, Icon::Monitor, L"Monitor", L"", shown == P::Monitor, [n = screens.size()] {
         app.picking = P::Monitor;
@@ -695,9 +739,13 @@ FlyoutContent menu() {
     }
     if (!app.maybeGame.empty() && !listHas(app.settings.alwaysGames, app.maybeGame)) {
         add({Row::Hint, Icon::None, L"Not sure this is a game:"});
-        add(row(Row::Choice, Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.alwaysGames.push_back(exe); app.settings.save(); }, false));
+        add(row(Row::Choice, Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.edit([&](Settings& s) { s.alwaysGames.push_back(exe); }); }, false));
     }
 
+    if (app.ending || g_previewEnding) {
+        add({Row::Overline, Icon::None, L"LAST GAME"});
+        add(row(Row::Choice, Icon::None, L"Save the ending of " + (app.ending ? app.endingName : L"Roblox"), L"", false, saveEnding, false));
+    }
     if (!app.update.empty()) {
         add({Row::Overline, Icon::None, L"NEW VERSION"});
         add(row(Row::Choice, Icon::None, app.downloading || !app.updateFile.empty() ? L"Updating…" : L"Update to " + app.update,
@@ -730,6 +778,7 @@ int menuPreview(std::wstring folder) {
         {L"6-idle-maybe-game", {Light::Idle, L"Idle", L"Waiting for a game", L""}, App::Picking::None, {}, L"Minecraft"},
         {L"7-failing", {Light::Bad, L"Not recording", L"Roblox", L"Recording keeps failing: the graphics driver stopped answering. Trying again."}, App::Picking::None, {}, L""},
         {L"8-update", {Light::Idle, L"Idle", L"Waiting for a game", L""}, App::Picking::None, {}, L""},
+        {L"9-ending", recording, App::Picking::None, {}, L""},
     };
     std::string report;
     for (auto& shot : shots) {
@@ -739,6 +788,7 @@ int menuPreview(std::wstring folder) {
         app.maybeGame = shot.maybe.empty() ? L"" : shot.maybe + L".exe";
         app.maybeName = shot.maybe;
         app.update = wcscmp(shot.name, L"8-update") == 0 ? L"0.2.0" : L"";
+        g_previewEnding = wcscmp(shot.name, L"9-ending") == 0;
         const auto content = menu();
         for (float scale : {1.f, 1.5f}) {
             const auto path = folder + L"\\" + shot.name + (scale > 1 ? L"@150.png" : L".png");
@@ -763,6 +813,7 @@ LRESULT CALLBACK windowProc(HWND wnd, UINT m, WPARAM wp, LPARAM lp) {
         case WM_TIMER: if (wp == kOfferEnds) endOffer(); else tick(); return 0;
         case WM_FRONT: look(); return 0;
         case WM_UPDATENOW: startUpdate(); return 0;
+        case WM_SAVEENDING: saveEnding(); return 0;
         case WM_TRAY:
             if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_KEYSELECT) showMenu({short(LOWORD(wp)), short(HIWORD(wp))});
             return 0;
@@ -809,6 +860,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     const bool alreadyRunning = GetLastError() == ERROR_ALREADY_EXISTS, quit = wcsstr(arguments, L"--quit") != nullptr;
     if (wcsstr(arguments, L"--update-now")) {                          // same as clicking Update in the running copy's menu
         if (HWND other = FindWindowW(className.c_str(), nullptr)) PostMessageW(other, WM_UPDATENOW, 0, 0);
+        return 0;
+    }
+    if (wcsstr(arguments, L"--save-ending")) {                         // same as clicking "Save the ending" in the running copy's menu
+        if (HWND other = FindWindowW(className.c_str(), nullptr)) PostMessageW(other, WM_SAVEENDING, 0, 0);
         return 0;
     }
     if (alreadyRunning || quit) {                                      // already running: show its menu, or end it
@@ -858,6 +913,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     n.uID = 1;
     Shell_NotifyIconW(NIM_DELETE, &n);
     stopRecorder();
+    retire(app.ending);                                                // a held ending goes too, before the events it reports to are destroyed
     while (app.retiring > 0) Sleep(20);                                // a save may still be being written
     uiStop();
     logLine("bye");

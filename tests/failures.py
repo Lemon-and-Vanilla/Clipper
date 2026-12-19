@@ -17,8 +17,8 @@ def wait(pattern, since, timeout):
         time.sleep(0.1)
 def ok(name, good, note=""): results.append(good); print(("ok      " if good else "PROBLEM ") + name, note, flush=True)
 def game(*args, mode="borderless"): return subprocess.Popen([GAME, "--mode", mode, "--load", "100", "--cap", "120", "--seconds", "1000", *args], stdout=subprocess.DEVNULL)
-def recorder_pid():
-    out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"(Get-Process recorder -ErrorAction SilentlyContinue | Where-Object Path -eq '{APP}\\recorder.exe').Id"], capture_output=True, text=True).stdout.split()
+def recorder_pid():                                  # the newest: a closed game's recorder may still be holding its last minute next to it
+    out = subprocess.run(["powershell.exe", "-NoProfile", "-Command", f"(Get-Process recorder -ErrorAction SilentlyContinue | Where-Object Path -eq '{APP}\\recorder.exe' | Sort-Object StartTime | Select-Object -Last 1).Id"], capture_output=True, text=True).stdout.split()
     return int(out[-1]) if out else 0
 def save(timeout=15):
     n = len(log()); hotkey()
@@ -33,7 +33,10 @@ def end(g):
     n = len(log()); g.kill(); g.wait(); wait("target-closed", n, 10); time.sleep(0.3)
 
 settings()
-agent = subprocess.Popen([os.path.join(APP, "agent.exe")]); time.sleep(2)
+# A test copy of the tray app (its own window name), so the owner's running tray app is never started a second time or shown a menu.
+os.environ["CLIPPER_TEST_NAME"] = "Failures"
+env = dict(os.environ)
+agent = subprocess.Popen([os.path.join(APP, "agent.exe")], env=env); time.sleep(2)
 try:
     only = sys.argv[1:]
     want = lambda k: not only or k in only
@@ -50,7 +53,7 @@ try:
     if want("spam"):
         g, n = fresh(); time.sleep(8); n = len(log())
         for _ in range(8): hotkey(); time.sleep(0.15)
-        time.sleep(6); c = len(re.findall(r"recorder: saved", log()[n:])); ok("8 quick presses make 8 clips", c == 8, str(c)); end(g)
+        time.sleep(6); paths = re.findall(r"recorder: saved\t(.+?)\t", log()[n:]); c = len(set(paths)); ok("8 quick presses make 8 different clips", c == 8 and all(os.path.exists(p) for p in paths), str(c)); end(g)
     if want("resize"):
         g, n = fresh("--resize-at", "8", mode="window"); time.sleep(22); s = save()
         info, times, gaps, err = probe(s[0]); v = info["streams"][0]
@@ -83,5 +86,5 @@ try:
         g, n = fresh(); time.sleep(3); n = len(log()); g2 = game(mode="window"); time.sleep(14)
         ok("second game takes over", "starting recorder" in log()[n:]); end(g2); g.kill()
 finally:
-    subprocess.run([os.path.join(APP, "agent.exe"), "--quit"], timeout=40)
+    subprocess.run([os.path.join(APP, "agent.exe"), "--quit"], env=env, timeout=40)
     print("ALL OK" if all(results) else "PROBLEMS", len(results), "checks; agent exit", agent.wait(10))

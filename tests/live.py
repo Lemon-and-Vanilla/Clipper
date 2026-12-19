@@ -4,6 +4,7 @@ import argparse, array, ctypes, json, os, subprocess, sys, threading, time
 from ctypes import wintypes
 
 APP = os.environ.get("CLIP_APP", r"C:\Dev\build\app")
+if not APP.lower().startswith("c:\\dev\\build\\"): raise SystemExit("STOPPED: tests only run against a build folder under C:\\Dev\\build, never the installed copy")
 GAME = r"C:\Dev\build\m0\bin\fake_game.exe"
 FF = next(os.path.join(r"C:\Dev\build\tools\ffmpeg", d, "bin") for d in os.listdir(r"C:\Dev\build\tools\ffmpeg"))
 u = ctypes.windll.user32
