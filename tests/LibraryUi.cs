@@ -86,6 +86,9 @@ public partial class LibraryWindow {
         Discord.Link = link; BuildSettings();
         Ok("the tray app is told", Settings.Get("discord_ready", false));
         await ShowChannelRows("11-channel-on");
+        var settingsList = Find<StackPanel>("SettingsList");
+        ((FrameworkElement)settingsList.Children[settingsList.Children.Count - 1]).BringIntoView(); await Picture("11b-about");
+        Ok("the open-source notices are there to open", File.Exists(Path.Combine(Media.Folder, "licenses", "NOTICES.txt")) && settingsList.Children.OfType<TextBlock>().Any(t => t.Text == "ABOUT"));
         Width = MinWidth; OpenClip(clips.First(c => c.Game == "Roblox" && c.Seconds > 25)); ShowDrawer(true);
         await Until(() => info != null && position > 0.3); await Picture("12-send-button");
         MoveStart(10); MoveEnd(18); Export(Goal.Send); await Until(() => Shown("ProgressText") == "Sending", 30); await Picture("13-sending");

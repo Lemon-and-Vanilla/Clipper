@@ -129,7 +129,12 @@ public partial class LibraryWindow {
         Row(games, "Never record a program", "For anything wrongly treated as a game.", add);
 
         bool byHand = File.Exists(Path.Combine(Media.Folder, "portable"));
-        Row(Section(list, "ABOUT"), "Clipper " + Updates.Current, byHand ? "This copy is updated by hand." : "New versions are checked once a day. When one is ready, Update appears in the tray menu.", new Border());
+        var aboutSection = Section(list, "ABOUT");
+        Row(aboutSection, "Clipper " + Updates.Current, byHand ? "This copy is updated by hand." : "New versions are checked once a day. When one is ready, Update appears in the tray menu.", new Border());
+        var notices = new Button { Style = StyleOf("secondary"), Content = "Open" };
+        string noticesFile = Path.Combine(Media.Folder, "licenses", "NOTICES.txt");
+        notices.Click += (s, e) => { if (File.Exists(noticesFile)) Process.Start(noticesFile); };
+        Row(aboutSection, "Open-source notices", "Clipper includes FFmpeg and mpv, which are free software. Their licenses and where to get their source code.", notices);
     }
 
     // Sending straight to a channel. The link is pasted from the clipboard, never shown and never written to settings.ini.

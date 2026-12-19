@@ -21,6 +21,10 @@ if ($LASTEXITCODE) { $log | Select-String 'error|fatal' | Select-Object -First 3
 $log | Select-String 'warning' | Select-Object -First 20 | ForEach-Object { $_.Line }
 Copy-Item "$ffmpeg\bin\*.dll", "$ffmpeg\bin\ffmpeg.exe", "$ffmpeg\bin\ffprobe.exe", 'C:\Dev\build\tools\mpv\mpv.exe' $bin
 Copy-Item "$PSScriptRoot\version.txt" $bin
+# The notices that must travel with FFmpeg and mpv (see licenses\NOTICES.txt).
+New-Item -ItemType Directory -Force "$bin\licenses" | Out-Null
+Copy-Item "$PSScriptRoot\licenses\*" "$bin\licenses"
+Copy-Item "$ffmpeg\LICENSE.txt" "$bin\licenses\LGPL-3.0.txt"
 
 # The library is C# on the .NET Framework that comes with Windows 11, so there is nothing extra to install.
 $csc = "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"

@@ -296,7 +296,7 @@ Four adjustments for this app:
 - Voice chat is recorded, so let people on the call know.
 - **Installer (built 18 December 2026):** `Clipper-Setup.exe`, one file. It installs for the current user only, without admin rights, into `%LOCALAPPDATA%\Programs\Clipper`, adds a Start menu entry, turns on Start with Windows, lists Clipper in Installed apps (with an uninstaller that keeps clips and settings) and starts it. Settings live in `%LOCALAPPDATA%\Clipper`, apart from the programs, so updates never touch them. It isn't code-signed, so Windows shows a "protected your PC" warning once.
 - **GPU support:** version 1 is tested on NVIDIA only. Recording and exporting fall back to AMD's encoder or the one built into Windows. **Recording with the Windows encoder failed in a test on your PC**, because it doesn't accept frames straight from the GPU. It needs frames copied to memory first, which isn't built yet. Exporting passed its tests with the Windows encoder on your PC, but nothing has run on an AMD or Intel graphics card.
-- Before sharing builds, we sort out licenses. Our FFmpeg build has its GPL parts turned off. The mpv build hasn't been checked, and its notice isn't included yet.
+- **Licenses (18 December 2026):** every copy carries a `licenses` folder: `NOTICES.txt` (what is included, which version, under which license, where its source is) and the GPL 2, GPL 3 and LGPL 3 texts. Settings → About opens the notices. FFmpeg is the LGPL build, used as separate DLLs. **mpv is GPL:** the official Windows build is configured with its GPL parts on. It runs as its own program, so Clipper's own code isn't affected. The notices point to mpv's and FFmpeg's source at the exact versions on GitHub; Clipper doesn't host copies of that source itself. The libraries built into FFmpeg (dav1d, Opus and others) are named but their individual license texts aren't included, because the FFmpeg build doesn't provide them.
 
 ## 11. Build plan
 
@@ -365,7 +365,8 @@ The FPS numbers are rough: runs without the recorder varied from 106 to 122 fps,
 ### Milestone 5: Friends
 - [ ] Choose a name
 - [x] Installer and updates from GitHub releases (18 December)
-- [ ] First-run setup and license notices (the mpv notice is missing: needed before the first public release)
+- [x] License notices (18 December)
+- [ ] First-run setup
 - [ ] Testing on at least two other PCs, ideally one with AMD or Intel graphics
 
 **Done when:** a friend installs it and saves a clip without your help.

@@ -6,14 +6,13 @@ $ErrorActionPreference = 'Stop'
 $bin = 'C:\Dev\build\app'
 # What a copy needs. Never the whole build folder: it holds test settings, logs, tests and the "portable" file.
 $programs = "$bin\agent.exe", "$bin\recorder.exe", "$bin\library.exe", "$bin\ffmpeg.exe", "$bin\ffprobe.exe", "$bin\mpv.exe", "$bin\*.dll", "$bin\version.txt"
-$ffmpeg = (Get-ChildItem 'C:\Dev\build\tools\ffmpeg' -Directory | Select-Object -First 1).FullName
 
 if ($Release) {
     $out = 'C:\Dev\build\release'; $files = "$out\files"
     if (Test-Path $out) { Remove-Item -Recurse -Force $out }
     New-Item -ItemType Directory -Force $files, "$files\licenses" | Out-Null
     Copy-Item ($programs + "$bin\uninstall.exe") $files
-    Copy-Item "$ffmpeg\LICENSE*" "$files\licenses" -ErrorAction SilentlyContinue
+    Copy-Item "$bin\licenses\*" "$files\licenses"
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($files, "$out\Clipper.zip", [IO.Compression.CompressionLevel]::Optimal, $false)
     # The setup is the uninstaller's code with the programs inside it.
@@ -33,6 +32,6 @@ if (Test-Path "$To\agent.exe") { Start-Process "$To\agent.exe" '--quit' -Wait }
 Get-Process library -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$To\library.exe" } | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
 Copy-Item $programs $To -Force
 if (-not (Test-Path "$To\portable")) { New-Item -ItemType File "$To\portable" | Out-Null }
-Copy-Item "$ffmpeg\LICENSE*" "$To\licenses" -ErrorAction SilentlyContinue
+Copy-Item "$bin\licenses\*" "$To\licenses"
 $mb = (Get-ChildItem $To -File | Measure-Object Length -Sum).Sum / 1MB
 Write-Output ("Ready in {0} ({1:0} MB). Start agent.exe to use it." -f $To, $mb)

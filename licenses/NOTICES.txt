@@ -1,0 +1,46 @@
+Clipper: open-source notices
+============================
+
+Clipper ships two open-source projects, unchanged, as separate programs next to its own:
+FFmpeg (recording, trimming, fitting clips to Discord) and mpv (playing clips in the editor).
+Both are free software. You may share and change them under the licenses below.
+The license texts are in this folder.
+
+FFmpeg
+------
+Files:    ffmpeg.exe, ffprobe.exe, avcodec-*.dll, avdevice-*.dll, avfilter-*.dll, avformat-*.dll,
+          avutil-*.dll, swresample-*.dll, swscale-*.dll
+Version:  n9.1 (commit 0cad0744d7), the "win64-lgpl-shared" build of 13 December 2026
+          from https://github.com/BtbN/FFmpeg-Builds
+License:  GNU Lesser General Public License, version 3 (LGPL-3.0.txt), which builds on the
+          GNU General Public License, version 3 (GPL-3.0.txt). This build leaves out FFmpeg's
+          GPL-only parts.
+Source:   https://github.com/FFmpeg/FFmpeg/tree/0cad0744d7
+          and the build scripts at https://github.com/BtbN/FFmpeg-Builds
+Clipper's recorder uses the FFmpeg libraries as separate DLLs, so you can replace them with
+your own build of the same version.
+
+The FFmpeg libraries contain other open-source libraries, each under its own license
+(BSD, MIT, LGPL and similar): dav1d, libaom, rav1e, SVT-AV1, libvpx, OpenH264, vvenc, Opus,
+Vorbis, Theora, LAME, TwoLAME, opencore-amr, libwebp, libjxl, OpenJPEG, zimg, soxr, libass,
+FreeType, HarfBuzz, FriBidi, fontconfig, libxml2, zlib, lzma, Snappy, libcurl, libssh,
+SRT, RIST, ZeroMQ, libbluray, libopenmpt, libgme, chromaprint, libvmaf, Little CMS, librsvg,
+libplacebo, Vulkan loader, OpenCL loader, OpenAL, SDL2, LV2, VapourSynth, AMF, ffnvcodec,
+libvpl, and others listed by "ffmpeg -version".
+
+mpv
+---
+Files:    mpv.exe
+Version:  0.42.0, the official Windows build mpv-v0.42.0-x86_64-pc-windows-msvc
+          from https://github.com/mpv-player/mpv/releases/tag/v0.42.0
+License:  GNU General Public License, version 2 or later (GPL-2.0.txt). This build includes
+          FFmpeg and other libraries built into it, some under GPL version 3 (GPL-3.0.txt),
+          so the program as a whole is distributed under GPL version 3.
+Source:   https://github.com/mpv-player/mpv/tree/v0.42.0 (the build recipe is the
+          repository's own Windows workflow, with the versions of its libraries it lists)
+Clipper starts mpv as its own program and shows its picture inside the editor window.
+
+Clipper
+-------
+Clipper's own programs (agent.exe, recorder.exe, library.exe, uninstall.exe) and their source:
+https://github.com/Lemon-and-Vanilla/Clipper

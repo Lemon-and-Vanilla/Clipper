@@ -69,6 +69,7 @@ try:
     ok("Start menu entry", os.path.exists(DIR + r"\roaming\Microsoft\Windows\Start Menu\Programs\ClipperUpdTest.lnk"))
     ok("listed in Installed apps", value(UNINSTALL, "DisplayVersion") == VERSION and value(UNINSTALL, "UninstallString") == f'"{FOLDER}\\uninstall.exe" --uninstall')
     ok("and it's running", bool(until(lambda: ours("agent"), 15)) and "installed games found" in log())
+    ok("the open-source notices come along", all(os.path.getsize(FOLDER + "\\licenses\\" + f) > 1000 for f in ("NOTICES.txt", "GPL-2.0.txt", "GPL-3.0.txt", "LGPL-3.0.txt")))
     ok("its settings were kept", "Ctrl+Alt+Shift+F11" in open(FOLDER + r"\settings.ini").read())
 
     ok("no release yet: no update", library("--check-update") == "none")
