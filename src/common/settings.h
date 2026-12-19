@@ -27,7 +27,11 @@ struct Settings {
 
     void load();
     void save() const;
+    // Changes one thing in the file as it is now, not as this copy last saw it, so a setting the library saved
+    // a moment ago isn't written over. The change is also applied here, so it shows at once.
+    template <class Change> void edit(Change change) { Settings fresh; fresh.load(); change(fresh); fresh.save(); change(*this); }
     static std::filesystem::path path();
+    static inline std::filesystem::path testPath;   // tests point this at a file of their own
 };
 
 bool listHas(const std::vector<std::wstring>& list, const std::wstring& name);   // ignores upper/lower case

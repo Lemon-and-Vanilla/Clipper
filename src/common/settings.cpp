@@ -12,7 +12,7 @@ bool listHas(const std::vector<std::wstring>& list, const std::wstring& name) {
     return std::any_of(list.begin(), list.end(), [&](auto& x) { return _wcsicmp(x.c_str(), name.c_str()) == 0; });
 }
 
-fs::path Settings::path() { return dataFolder() / L"settings.ini"; }
+fs::path Settings::path() { return testPath.empty() ? dataFolder() / L"settings.ini" : testPath; }
 
 static std::wstring defaultClips() {
     if (GetDriveTypeW(L"D:\\") == DRIVE_FIXED) return L"D:\\Clips";

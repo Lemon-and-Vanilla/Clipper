@@ -661,7 +661,7 @@ FlyoutContent menu() {
     add(row(Row::Segment, Icon::Gamepad, L"Games", L"", shown == P::None, [] {
         app.picking = P::None;
         if (app.manual.kind != Target::None) { app.manual = {}; setTarget({}); }
-        if (!app.settings.autoStart) { app.settings.autoStart = true; app.settings.save(); }
+        if (!app.settings.autoStart) app.settings.edit([](Settings& s) { s.autoStart = true; });
     }, true));
     add(row(Row::Segment, Icon::Monitor, L"Monitor", L"", shown == P::Monitor, [n = screens.size()] {
         app.picking = P::Monitor;
@@ -695,7 +695,7 @@ FlyoutContent menu() {
     }
     if (!app.maybeGame.empty() && !listHas(app.settings.alwaysGames, app.maybeGame)) {
         add({Row::Hint, Icon::None, L"Not sure this is a game:"});
-        add(row(Row::Choice, Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.alwaysGames.push_back(exe); app.settings.save(); }, false));
+        add(row(Row::Choice, Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.edit([&](Settings& s) { s.alwaysGames.push_back(exe); }); }, false));
     }
 
     if (!app.update.empty()) {

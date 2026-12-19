@@ -191,6 +191,28 @@ static void testGames() {
     is(L"d:\\steamlibrary\\steamapps\\common\\GarrysMod\\bin\\win64\\gmod.exe", L"", L"", NotGame, L"");
 }
 
+static void testSettingsEdit() {
+    // The tray app holds an old copy while the library saves a new hotkey; the tray app's own change must not undo it.
+    const auto file = std::filesystem::temp_directory_path() / L"clipper-settings-test.ini";
+    Settings::testPath = file;
+    std::filesystem::remove(file);
+    Settings tray;
+    tray.hotkey = L"Alt+F8";
+    tray.save();
+    Settings library;
+    library.load();
+    library.hotkey = L"Ctrl+Shift+K";
+    library.save();
+    tray.edit([](Settings& s) { s.alwaysGames.push_back(L"mygame.exe"); });
+    Settings now;
+    now.load();
+    CHECK(now.hotkey == L"Ctrl+Shift+K", "the library's hotkey was lost: %ls", now.hotkey.c_str());
+    CHECK(now.alwaysGames.size() == 1 && now.alwaysGames[0] == L"mygame.exe", "the tray app's own change was lost");
+    CHECK(tray.alwaysGames.size() == 1, "the tray app doesn't show its own change");
+    std::filesystem::remove(file);
+    Settings::testPath.clear();
+}
+
 static void testOverlaps() {
     using Tracks = std::map<DWORD, int>;
     // explorer 1 -> opera 10 -> opera sound 11, opera page 12, Roblox 20 -> crash handler 21; Discord 30 -> Discord sound 31; Steam 40 -> game 41
@@ -212,6 +234,7 @@ int main() {
     testBuffer();
     testNames();
     testGames();
+    testSettingsEdit();
     testOverlaps();
     printf("%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;
