@@ -25,9 +25,14 @@ public class Settings {
     public Settings() { Load(); }
     // Read fresh each time, because the tray app can change it too.
     public void Load() {
+        if (!File.Exists(FilePath)) { values.Clear(); return; }
+        string[] lines;
+        // Opened so that the tray app can swap the file while it is being read, and kept as it was if that still fails.
+        try { using (var s = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(s, Encoding.UTF8)) lines = r.ReadToEnd().Split('\n'); }
+        catch (IOException) { return; }
         values.Clear();
-        if (!File.Exists(FilePath)) return;
-        foreach (var line in File.ReadAllLines(FilePath, Encoding.UTF8)) {
+        foreach (var raw in lines) {
+            var line = raw.TrimEnd('\r');
             int eq = line.IndexOf('=');
             if (eq > 0 && line[0] != '#') values[line.Substring(0, eq)] = line.Substring(eq + 1);
         }
@@ -41,8 +46,12 @@ public class Settings {
         values[key] = value.Replace("\r", "").Replace("\n", "");
         var text = new StringBuilder("# Clip recorder settings. Lists are separated by |\n");
         foreach (var v in values) text.Append(v.Key).Append('=').Append(v.Value).Append('\n');
-        File.WriteAllText(FilePath + ".new", text.ToString(), new UTF8Encoding(false));
-        if (File.Exists(FilePath)) File.Replace(FilePath + ".new", FilePath, null); else File.Move(FilePath + ".new", FilePath);
+        // A name of its own: the tray app writes settings.ini.tray, so the two can't write one file at once.
+        File.WriteAllText(FilePath + ".lib", text.ToString(), new UTF8Encoding(false));
+        for (int tries = 1; ; tries++) {
+            try { if (File.Exists(FilePath)) File.Replace(FilePath + ".lib", FilePath, null); else File.Move(FilePath + ".lib", FilePath); return; }
+            catch (IOException) { if (tries >= 10) throw; System.Threading.Thread.Sleep(50); }     // the tray app has it open for a moment
+        }
     }
     public void Set(string key, double value) { Set(key, value.ToString("0.###", CultureInfo.InvariantCulture)); }
     public void Set(string key, bool value) { Set(key, value ? "1" : "0"); }
@@ -80,12 +89,11 @@ public class Clip {
 public static class ClipStore {
     static readonly string ThumbFolder = Path.Combine(Data.Folder, "thumbs"), FavoritesFile = Path.Combine(Data.Folder, "favorites.txt");
     static readonly HashSet<string> favorites = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    static Dictionary<string, string> thumbs;                 // key -> file. The clip's length is part of the file name.
 
     public static List<Clip> Scan(string folder) {
         Directory.CreateDirectory(ThumbFolder);
         lock (favorites) if (favorites.Count == 0 && File.Exists(FavoritesFile)) foreach (var l in File.ReadAllLines(FavoritesFile)) if (l != "") favorites.Add(l);
-        thumbs = new Dictionary<string, string>();
+        var thumbs = new Dictionary<string, string>();               // key -> file. The clip's length is part of the file name. Local: scans can overlap.
         foreach (var t in Directory.EnumerateFiles(ThumbFolder, "*.jpg")) { var n = Path.GetFileNameWithoutExtension(t); int dash = n.IndexOf('-'); if (dash > 0) thumbs[n.Substring(0, dash)] = t; }
         var clips = new List<Clip>();
         if (!Directory.Exists(folder)) return clips;

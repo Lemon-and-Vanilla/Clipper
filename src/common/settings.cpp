@@ -36,9 +36,11 @@ static std::vector<std::wstring> split(const std::wstring& text) {
     return out;
 }
 
-void Settings::load() {
+bool Settings::load() {
     std::map<std::string, std::wstring> v;
     std::ifstream in(path());
+    std::error_code missing;
+    if (!in && fs::exists(path(), missing)) return false;       // a missing file just means the defaults
     for (std::string line; std::getline(in, line);) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
         const auto eq = line.find('=');
@@ -80,11 +82,13 @@ void Settings::load() {
     text("send_hotkey", sendHotkey);
     others = std::move(v);
     if (clipsFolder.empty()) clipsFolder = defaultClips();
+    return true;
 }
 
-void Settings::save() const {
-    // Written to the side and swapped in, so a crash can't leave a half-written file.
-    const fs::path to = path(), temp = to.wstring() + L".new";
+bool Settings::save() const {
+    // Written to the side and swapped in, so a crash can't leave a half-written file. The library uses ".new", so this
+    // program has a name of its own, and both can't write one file at once.
+    const fs::path to = path(), temp = to.wstring() + L".tray";
     {
         std::ofstream out(temp, std::ios::trunc);
         out << "# Clip recorder settings. Lists are separated by |\n"
@@ -97,8 +101,15 @@ void Settings::save() const {
             << "\ndiscord_ready=" << discordReady << "\nsend_hotkey=" << utf8(sendHotkey) << "\n";
         for (auto& [key, value] : others) out << key << "=" << utf8(value) << "\n";
         out.flush();
-        if (!out) return;
+        if (!out) return false;
     }
-    std::error_code ignored;
-    fs::rename(temp, to, ignored);
+    // The library may have the file open for a moment, which makes the swap fail. Try again shortly.
+    for (int tries = 0; tries < 10; ++tries) {
+        std::error_code failed;
+        fs::rename(temp, to, failed);
+        if (!failed) return true;
+        Sleep(50);
+    }
+    logLine("couldn't save settings.ini");
+    return false;
 }
