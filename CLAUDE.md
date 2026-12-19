@@ -13,7 +13,8 @@ Three programs:
 | --- | --- | --- |
 | `agent.exe` | `src/agent` | Tray app (C++): game detection, hotkeys, popups, tray light. Starts and watches `recorder.exe`. |
 | `recorder.exe` | `src/recorder` | C++20: Windows Graphics Capture, D3D11, NVENC/AMF via FFmpeg, per-app sound (WASAPI process loopback), the memory buffer and saving clips. |
-| `library.exe` | `src/library` | Clip library, editor and settings (C# / WPF on .NET Framework 4.8, mpv embedded). |
+| `library.exe` | `src/library` | Clip library, editor and settings (C# / WPF on .NET Framework 4.8, mpv embedded). Also checks for and downloads updates (`Updates.cs`). |
+| `Clipper-Setup.exe` / `uninstall.exe` | `src/setup` | Installer, updater and uninstaller in one (C#). `package.ps1 -Release` makes the setup; the version is in `version.txt`. |
 
 - The agent talks to the recorder over stdin/stdout lines. Commands: `save [N]`,
   `status`, `reload`, `quit`. Events include `ready`, `status`, `saved`,

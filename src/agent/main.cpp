@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr UINT WM_TRAY = WM_APP + 1, WM_RECORDER = WM_APP + 2, WM_FRONT = WM_APP + 3, WM_SHOWMENU = WM_APP + 4;
+constexpr UINT WM_TRAY = WM_APP + 1, WM_RECORDER = WM_APP + 2, WM_FRONT = WM_APP + 3, WM_SHOWMENU = WM_APP + 4, WM_UPDATENOW = WM_APP + 5;
 constexpr int kHotkey = 1, kSendHotkey = 2, kTick = 1, kOfferEnds = 2;
 constexpr int kOfferMs = 10000;
 
@@ -68,6 +68,12 @@ struct App {
     Light shownLight = Light(-1);
     std::wstring shownTip, shownTitle;
     std::vector<uint8_t> goodSound, badSound;
+
+    // New versions, from GitHub through library.exe. Off in a portable copy, which is updated by hand.
+    bool updatesOn = false, checking = false, downloading = false;
+    std::atomic<int> jobs{0};                          // library.exe jobs running (sends, checks): an update waits for them
+    double nextCheck = 0;
+    std::wstring update, updateFile;                   // the newer version, and its downloaded setup
 
     std::mutex eventLock;
     std::deque<Event> events;
@@ -233,13 +239,17 @@ bool offer(const std::wstring& clip) {
     return true;
 }
 
-// library.exe shrinks the clip and posts it, then prints how it went.
-std::string runSender(const std::wstring& clip) {
-    const std::string broken = "send-failed\tThe sender couldn't start.";
+fs::path programFolder() {
     wchar_t self[MAX_PATH]{};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
-    const auto exe = fs::path(self).parent_path() / L"library.exe";
-    std::wstring command = L"\"" + exe.wstring() + L"\" --send \"" + clip + L"\"";
+    return fs::path(self).parent_path();
+}
+
+// Runs library.exe for one job (sending a clip, looking for updates) and returns the line it prints.
+std::string runLibrary(const std::wstring& arguments, const std::string& failed) {
+    const std::string broken = failed + "\tThe library couldn't start.";
+    const auto exe = programFolder() / L"library.exe";
+    std::wstring command = L"\"" + exe.wstring() + L"\" " + arguments;
     SECURITY_ATTRIBUTES share{sizeof share, nullptr, TRUE};
     winrt::handle read, write;
     if (!CreatePipe(read.put(), write.put(), &share, 0)) return broken;
@@ -268,7 +278,46 @@ std::string runSender(const std::wstring& clip) {
     for (DWORD n = 0; ReadFile(read.get(), part, sizeof part, &n, nullptr) && n;) said.append(part, n);
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
     if (said.rfind("\xEF\xBB\xBF", 0) == 0) said.erase(0, 3);
-    return said.empty() ? "send-failed\tThe sender stopped unexpectedly." : said;
+    return said.empty() ? failed + "\tThe library stopped unexpectedly." : said;
+}
+
+// In the background; its line arrives like the recorder's.
+void runLibraryLater(std::wstring arguments, std::string failed) {
+    ++app.jobs;
+    std::thread([arguments = std::move(arguments), failed = std::move(failed)] {
+        std::string result = runLibrary(arguments, failed);
+        --app.jobs;
+        { std::lock_guard lock(app.eventLock); app.events.push_back({0, std::move(result), false, 0}); }
+        PostMessageW(app.window, WM_RECORDER, 0, 0);
+    }).detach();
+}
+
+// A game is open (even while its recorder restarts), or its last minute is still held: no update now.
+bool playing() { return app.target.kind == Target::Game; }
+
+void startUpdate() {
+    if (app.update.empty() || app.downloading || !app.updateFile.empty()) return;
+    if (playing()) { notify(Light::Idle, L"Update after playing", L"Clipper won't update while a game is being recorded. Try again when you're done."); return; }
+    app.downloading = true;
+    notify(Light::Idle, L"Downloading Clipper " + app.update, L"It restarts by itself when it's ready.", {}, 2500);
+    runLibraryLater(L"--download-update", "download-failed");
+}
+
+// The downloaded setup quits this copy, replaces this folder's programs and starts the new tray app.
+// Called while no game is open and nothing is being sent. If the setup never gets going, this copy just keeps running.
+void installUpdate() {
+    const std::wstring file = app.updateFile;
+    app.updateFile.clear();
+    std::wstring command = L"\"" + file + L"\" --update \"" + programFolder().wstring() + L"\"";
+    STARTUPINFOW start{sizeof start};
+    PROCESS_INFORMATION p{};
+    if (!CreateProcessW(file.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &start, &p)) {
+        notify(Light::Bad, L"Update failed", L"The new version couldn't start. Clipper keeps running as it is.");
+        return;
+    }
+    CloseHandle(p.hThread);
+    CloseHandle(p.hProcess);
+    logLine("updating to %s", utf8(app.update).c_str());
 }
 
 void sendOffered() {
@@ -276,11 +325,7 @@ void sendOffered() {
     if (clip.empty()) return;
     endOffer();
     notify(Light::Idle, L"Sending to Discord", L"You can keep playing.", {}, 2500);
-    std::thread([clip] {
-        std::string result = runSender(clip);
-        { std::lock_guard lock(app.eventLock); app.events.push_back({0, std::move(result), false, 0}); }
-        PostMessageW(app.window, WM_RECORDER, 0, 0);
-    }).detach();
+    runLibraryLater(L"--send \"" + clip + L"\"", "send-failed");
 }
 
 // ---------------------------------------------------------------- recorder
@@ -370,6 +415,22 @@ void handle(const Event& e) {
     } else if (kind == "send-failed") {
         play(app.badSound);
         notify(Light::Bad, L"Not sent to Discord", wide(part.size() > 1 ? part[1] : "unknown problem") + L" The clip is still saved.");
+    } else if (kind == "update" && part.size() > 1) {
+        app.checking = false;
+        const std::wstring version = wide(part[1]);
+        logLine("version %s is available", part[1].c_str());
+        if (version != app.update && !playing()) notify(Light::Idle, L"Clipper " + version + L" is ready", L"Click here or open the tray menu to update. It takes a few seconds.", [] { startUpdate(); });
+        app.update = version;
+    } else if (kind == "none" || kind == "check-failed") {
+        app.checking = false;
+        if (kind == "check-failed") app.nextCheck = nowMs() + 3600 * 1000.0;     // offline at sign-in, say: try again in an hour
+        if (kind == "check-failed") logLine("update check failed: %s", part.size() > 1 ? part[1].c_str() : "");
+    } else if (kind == "downloaded" && part.size() > 1) {
+        app.downloading = false;
+        app.updateFile = wide(part[1]);                // installed by tick() once no game is recorded
+    } else if (kind == "download-failed") {
+        app.downloading = false;
+        notify(Light::Bad, L"Update not downloaded", wide(part.size() > 1 ? part[1] : "unknown problem") + L" Clipper keeps running as it is.");
     } else if (kind == "save-failed") {
         if (!app.saves.empty()) app.saves.pop_front();
         play(app.badSound);
@@ -525,6 +586,12 @@ void tick() {
         app.recorder->send("status");
         if (nowMs() - app.lastStatus > 20000) { logLine("recorder isn't answering"); app.lastError = "the recorder froze"; app.lastStatus = nowMs(); app.recorder->kill(); }
     }
+    if (app.updatesOn && !app.checking && nowMs() >= app.nextCheck) {
+        app.checking = true;
+        app.nextCheck = nowMs() + 24 * 3600 * 1000.0;
+        runLibraryLater(L"--check-update", "check-failed");
+    }
+    if (!app.updateFile.empty() && !playing() && app.jobs == 0) installUpdate();
     if (!app.saves.empty() && nowMs() - app.saves.front() > 60000) { app.saves.pop_front(); notify(Light::Bad, L"Clip not saved", L"Saving took too long. Is the drive busy or disconnected?"); }
     look();
     updateTray();
@@ -631,6 +698,11 @@ FlyoutContent menu() {
         add(row(Row::Choice, Icon::Gamepad, L"Record " + app.maybeName, L"as a game", false, [exe = app.maybeGame] { app.settings.alwaysGames.push_back(exe); app.settings.save(); }, false));
     }
 
+    if (!app.update.empty()) {
+        add({Row::Overline, Icon::None, L"NEW VERSION"});
+        add(row(Row::Choice, Icon::None, app.downloading || !app.updateFile.empty() ? L"Updating…" : L"Update to " + app.update,
+                playing() ? L"after playing" : L"", false, [] { startUpdate(); }, false));
+    }
     add(row(Row::Tool, Icon::Film, L"Library", L"", false, [] { openLibrary(); }, false));
     add(row(Row::Tool, Icon::Folder, L"Folder", L"", false, [] { openClips(); }, false));
     add(row(Row::Tool, Icon::Settings, L"Settings", L"", false, [] { openLibrary(L"--settings"); }, false));
@@ -657,6 +729,7 @@ int menuPreview(std::wstring folder) {
         {L"5-recording-monitor", {Light::Good, L"Buffering", L"Desktop · last 30 s", L""}, App::Picking::None, {Target::Monitor, nullptr, 0, 0, L"Desktop", L""}, L""},
         {L"6-idle-maybe-game", {Light::Idle, L"Idle", L"Waiting for a game", L""}, App::Picking::None, {}, L"Minecraft"},
         {L"7-failing", {Light::Bad, L"Not recording", L"Roblox", L"Recording keeps failing: the graphics driver stopped answering. Trying again."}, App::Picking::None, {}, L""},
+        {L"8-update", {Light::Idle, L"Idle", L"Waiting for a game", L""}, App::Picking::None, {}, L""},
     };
     std::string report;
     for (auto& shot : shots) {
@@ -665,6 +738,7 @@ int menuPreview(std::wstring folder) {
         app.manual = shot.manual;
         app.maybeGame = shot.maybe.empty() ? L"" : shot.maybe + L".exe";
         app.maybeName = shot.maybe;
+        app.update = wcscmp(shot.name, L"8-update") == 0 ? L"0.2.0" : L"";
         const auto content = menu();
         for (float scale : {1.f, 1.5f}) {
             const auto path = folder + L"\\" + shot.name + (scale > 1 ? L"@150.png" : L".png");
@@ -688,6 +762,7 @@ LRESULT CALLBACK windowProc(HWND wnd, UINT m, WPARAM wp, LPARAM lp) {
         case WM_HOTKEY: if (wp == kSendHotkey) sendOffered(); else save(); return 0;
         case WM_TIMER: if (wp == kOfferEnds) endOffer(); else tick(); return 0;
         case WM_FRONT: look(); return 0;
+        case WM_UPDATENOW: startUpdate(); return 0;
         case WM_TRAY:
             if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_KEYSELECT) showMenu({short(LOWORD(wp)), short(HIWORD(wp))});
             return 0;
@@ -732,6 +807,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     const std::wstring className = std::wstring(L"ClipperAgent") + test;
     winrt::handle once{CreateMutexW(nullptr, TRUE, (className + L"Running").c_str())};
     const bool alreadyRunning = GetLastError() == ERROR_ALREADY_EXISTS, quit = wcsstr(arguments, L"--quit") != nullptr;
+    if (wcsstr(arguments, L"--update-now")) {                          // same as clicking Update in the running copy's menu
+        if (HWND other = FindWindowW(className.c_str(), nullptr)) PostMessageW(other, WM_UPDATENOW, 0, 0);
+        return 0;
+    }
     if (alreadyRunning || quit) {                                      // already running: show its menu, or end it
         if (HWND other = FindWindowW(className.c_str(), nullptr)) {
             AllowSetForegroundWindow(ASFW_ANY);
@@ -756,6 +835,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     app.window = CreateWindowExW(WS_EX_TOOLWINDOW, className.c_str(), APP_NAME, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
 
     loadSettings(true);
+    const bool testUpdates = GetEnvironmentVariableW(L"CLIPPER_TEST_UPDATES", nullptr, 0) > 0;
+    app.updatesOn = testUpdates || !fs::exists(programFolder() / L"portable");
+    app.nextCheck = nowMs() + (testUpdates ? 3000 : 60000);       // not while Windows is still starting up
     app.installed = findInstalledGames();
     app.installedAt = nowMs();
     logLine("%zu installed games found", app.installed.size());

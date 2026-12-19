@@ -31,6 +31,8 @@ public static class Program {
     [STAThread]
     static int Main(string[] args) {
         if (args.Length == 2 && args[0] == "--send") return Discord.SendFromTray(args[1]);
+        if (args.Length == 1 && args[0] == "--check-update") return Updates.CheckFromTray();
+        if (args.Length == 1 && args[0] == "--download-update") return Updates.DownloadFromTray();
         bool first;
         using (var once = new Mutex(true, "ClipperLibraryRunning", out first)) {
             settingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "ClipperLibrarySettings");

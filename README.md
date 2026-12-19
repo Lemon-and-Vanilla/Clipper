@@ -39,8 +39,17 @@ Build output goes to `C:\Dev\build`, outside the repo.
 | `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, and settings changed while recording |
 | `python tests/discord.py` | Sending clips to a channel, against a stand-in for Discord on this PC |
 | `python tests/fps_cost.py` | FPS lost to recording |
+| `python tests/updates.py` | Installing, updating from a stand-in for GitHub, and uninstalling a test copy. Run `package.ps1 -Release` first. |
 
 The Python tests open windows and move the mouse, so don't use the PC while they run. They only send input to their own windows.
+
+## Releasing a new version
+
+1. Raise the number in `version.txt` (for example `0.1.0` to `0.2.0`).
+2. Run `package.ps1 -Release`. It makes `C:\Dev\build\release\Clipper-Setup.exe`.
+3. On GitHub, make a release with the tag `v0.2.0` and attach that file, named exactly `Clipper-Setup.exe`.
+
+Installed copies find it within a day. A release is public: only the owner publishes one.
 
 ## If something goes wrong
 

@@ -20,6 +20,7 @@ $log = cmake --build $build
 if ($LASTEXITCODE) { $log | Select-String 'error|fatal' | Select-Object -First 30 | ForEach-Object { $_.Line }; throw 'Build failed.' }
 $log | Select-String 'warning' | Select-Object -First 20 | ForEach-Object { $_.Line }
 Copy-Item "$ffmpeg\bin\*.dll", "$ffmpeg\bin\ffmpeg.exe", "$ffmpeg\bin\ffprobe.exe", 'C:\Dev\build\tools\mpv\mpv.exe' $bin
+Copy-Item "$PSScriptRoot\version.txt" $bin
 
 # The library is C# on the .NET Framework that comes with Windows 11, so there is nothing extra to install.
 $csc = "$vs\MSBuild\Current\Bin\Roslyn\csc.exe"
@@ -35,6 +36,11 @@ if ($LASTEXITCODE) { throw 'Building the library tests failed.' }
 & $csc /nologo /platform:x64 /out:$bin\libraryui.exe /main:LibraryUi $refs "/r:$net\System.Drawing.dll" "/win32manifest:$src\library.manifest" `
     "/res:$build\generated\Lumen.xaml,Lumen.xaml" "/res:$src\Theme.xaml,Theme.xaml" "/res:$src\Window.xaml,Window.xaml" "$src\*.cs" "$PSScriptRoot\tests\LibraryUi.cs"
 if ($LASTEXITCODE) { throw 'Building the library window tests failed.' }
+# The installer's code. Without the programs inside it, it is the uninstaller; package.ps1 -Release makes the setup.
+$setupArgs = "/r:$net\System.IO.Compression.dll", "/r:$net\System.IO.Compression.FileSystem.dll", "/win32manifest:$PSScriptRoot\src\setup\setup.manifest",
+    "/win32icon:$PSScriptRoot\design\icon\clipper.ico", "/res:$build\generated\Lumen.xaml,Lumen.xaml", "/res:$src\Theme.xaml,Theme.xaml", "$PSScriptRoot\src\setup\Setup.cs"
+& $csc /nologo /target:winexe /platform:x64 /optimize /out:$bin\uninstall.exe $refs $setupArgs
+if ($LASTEXITCODE) { throw 'Building the uninstaller failed.' }
 if (-not (Test-Path "$bin\portable")) { New-Item -ItemType File "$bin\portable" | Out-Null }
 Write-Output "Built into $bin"
 if (-not $NoTests) { & "$bin\tests.exe"; if ($LASTEXITCODE) { throw 'Tests failed.' } }

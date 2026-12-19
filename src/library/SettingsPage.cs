@@ -127,6 +127,9 @@ public partial class LibraryWindow {
             if (d.ShowDialog(this) == true) { Settings.Set("never_games", string.Join("|", Settings.List("never_games").Concat(new[] { Path.GetFileName(d.FileName) }).Distinct())); BuildSettings(); }
         };
         Row(games, "Never record a program", "For anything wrongly treated as a game.", add);
+
+        bool byHand = File.Exists(Path.Combine(Media.Folder, "portable"));
+        Row(Section(list, "ABOUT"), "Clipper " + Updates.Current, byHand ? "This copy is updated by hand." : "New versions are checked once a day. When one is ready, Update appears in the tray menu.", new Border());
     }
 
     // Sending straight to a channel. The link is pasted from the clipboard, never shown and never written to settings.ini.
