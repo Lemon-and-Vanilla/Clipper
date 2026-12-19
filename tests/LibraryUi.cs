@@ -212,7 +212,7 @@ public partial class LibraryWindow {
         var running = player;
         Find<ListBox>("DrawerList").SelectedItem = Find<ListBox>("DrawerList").Items.Cast<Clip>().First(c => c.Path == second.Path);
         Ok("picking a clip switches to it", await Until(() => open != null && open.Path == second.Path && info != null && position > 0.2) && player == running && from == 0 && DrawerOpen && crop == null && Shown("CropText") == "Crop");
-        Ok("the save finished anyway", await Until(() => work == null, 30) && Shown("ResultText").StartsWith("Saved"), Shown("ResultText"));
+        Ok("the save finished anyway", await Until(() => work == null, 30) && Shown("ResultText").Contains(": Saved as"), Shown("ResultText"));      // another clip is open, so the message names the one it is about
         string edited = Path.Combine(Path.GetDirectoryName(first.Path), first.Name + " (edited).mp4");
         var made = File.Exists(edited) ? Media.Read(edited) : null;
         Ok("edited copy is right", made != null && Math.Abs(made.Duration - length / 2) < 0.1 && made.Tracks.Count == 5, made == null ? "missing" : made.Duration + " s");
@@ -259,6 +259,11 @@ public partial class LibraryWindow {
         Ok("a clip in use elsewhere is kept, with a message", File.Exists(gone) && open.Path == gone && Shown("ResultText").StartsWith("Not deleted"), Shown("ResultText"));
         DeleteNow();                                               // straight away, while the clip is still being read
         Ok("delete moves on to the next clip", !File.Exists(gone) && open != null && open.Path != gone && await Until(() => info != null));
+        string saving = open.Path; Export(Goal.Save); bool started = work != null;
+        DeleteNow();
+        Ok("a clip that is being saved isn't deleted, and the message says why", started && File.Exists(saving) && Shown("ResultText").Contains("being saved"), Shown("ResultText"));
+        if (work != null) work.Cancel();
+        await Until(() => work == null);
         Width = MinWidth; Height = MinHeight; await Task.Delay(300); await Picture("7-small");
         Width = Math.Min(1900, Room.Width - 20); Height = Math.Min(960, Room.Height - 20); ShowDrawer(false); await Task.Delay(300); await Picture("8-large"); await Task.Delay(1500); await Picture("8b-large-later");
         Ok("the picture shows after quick switching", ScreenPicture("8c-large-screen"));
