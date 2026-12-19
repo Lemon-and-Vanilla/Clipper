@@ -251,7 +251,8 @@ fs::path programFolder() {
 }
 
 // Runs library.exe for one job (sending a clip, looking for updates) and returns the line it prints.
-std::string runLibrary(const std::wstring& arguments, const std::string& failed) {
+// A job that hangs (no network, a stuck window) is ended after limitMs, or an update would wait for it for ever.
+std::string runLibrary(const std::wstring& arguments, const std::string& failed, DWORD limitMs) {
     const std::string broken = failed + "\tThe library couldn't start.";
     const auto exe = programFolder() / L"library.exe";
     std::wstring command = L"\"" + exe.wstring() + L"\" " + arguments;
@@ -276,21 +277,23 @@ std::string runLibrary(const std::wstring& arguments, const std::string& failed)
     DeleteProcThreadAttributeList(start.lpAttributeList);
     if (!ok) return broken;
     CloseHandle(p.hThread);
-    CloseHandle(p.hProcess);
+    winrt::handle process{p.hProcess};
     write.close();
+    std::thread watchdog([&] { if (WaitForSingleObject(process.get(), limitMs) == WAIT_TIMEOUT) { logLine("the library job %s took too long and was ended", utf8(arguments).c_str()); TerminateProcess(process.get(), 1); } });
     std::string said;
     char part[512];
     for (DWORD n = 0; ReadFile(read.get(), part, sizeof part, &n, nullptr) && n;) said.append(part, n);
+    watchdog.join();
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
     if (said.rfind("\xEF\xBB\xBF", 0) == 0) said.erase(0, 3);
-    return said.empty() ? failed + "\tThe library stopped unexpectedly." : said;
+    return said.empty() ? failed + "\tThe library stopped or took too long." : said;
 }
 
 // In the background; its line arrives like the recorder's.
-void runLibraryLater(std::wstring arguments, std::string failed) {
+void runLibraryLater(std::wstring arguments, std::string failed, DWORD limitMs) {
     ++app.jobs;
-    std::thread([arguments = std::move(arguments), failed = std::move(failed)] {
-        std::string result = runLibrary(arguments, failed);
+    std::thread([arguments = std::move(arguments), failed = std::move(failed), limitMs] {
+        std::string result = runLibrary(arguments, failed, limitMs);
         --app.jobs;
         { std::lock_guard lock(app.eventLock); app.events.push_back({0, std::move(result), false, 0}); }
         PostMessageW(app.window, WM_RECORDER, 0, 0);
@@ -305,7 +308,7 @@ void startUpdate() {
     if (playing()) { notify(Light::Idle, L"Update after playing", L"Clipper won't update while a game is being recorded. Try again when you're done."); return; }
     app.downloading = true;
     notify(Light::Idle, L"Downloading Clipper " + app.update, L"It restarts by itself when it's ready.", {}, 2500);
-    runLibraryLater(L"--download-update", "download-failed");
+    runLibraryLater(L"--download-update", "download-failed", 15 * 60000);
 }
 
 // The downloaded setup quits this copy, replaces this folder's programs and starts the new tray app.
@@ -330,7 +333,7 @@ void sendOffered() {
     if (clip.empty()) return;
     endOffer();
     notify(Light::Idle, L"Sending to Discord", L"You can keep playing.", {}, 2500);
-    runLibraryLater(L"--send \"" + clip + L"\"", "send-failed");
+    runLibraryLater(L"--send \"" + clip + L"\"", "send-failed", 30 * 60000);
 }
 
 // ---------------------------------------------------------------- recorder
@@ -619,7 +622,7 @@ void tick() {
     if (app.updatesOn && !app.checking && nowMs() >= app.nextCheck) {
         app.checking = true;
         app.nextCheck = nowMs() + 24 * 3600 * 1000.0;
-        runLibraryLater(L"--check-update", "check-failed");
+        runLibraryLater(L"--check-update", "check-failed", 2 * 60000);
     }
     if (!app.updateFile.empty() && !playing() && app.jobs == 0) installUpdate();
     if (!app.update.empty() && !app.updateTold && !playing() && app.updateFile.empty() && !app.downloading) {
