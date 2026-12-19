@@ -49,6 +49,8 @@ public class Mpv : IDisposable {
             "--hwdec=auto-safe --load-scripts=no --ytdl=no --sub-auto=no --audio-file-auto=no --hr-seek=yes --background-color=#13181B --terminal=no --loop-file=inf " +
             "--wid=" + window.ToInt64() + " --input-ipc-server=\\\\.\\pipe\\" + name) { UseShellExecute = false, CreateNoWindow = true });
         Jobs.EndWithUs(process);
+        process.EnableRaisingEvents = true;
+        process.Exited += (s, e) => { var changed = Changed; if (changed != null) changed("exited", null); };       // crashed, or closed with the editor
         pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
         new Thread(Write) { IsBackground = true }.Start();
     }

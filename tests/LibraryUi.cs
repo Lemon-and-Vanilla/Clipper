@@ -264,6 +264,12 @@ public partial class LibraryWindow {
         Ok("a clip that is being saved isn't deleted, and the message says why", started && File.Exists(saving) && Shown("ResultText").Contains("being saved"), Shown("ResultText"));
         if (work != null) work.Cancel();
         await Until(() => work == null);
+        // A player that dies (a graphics driver reset, say) is noticed and the next clip gets a new one.
+        string ourMpv = Path.Combine(Media.Folder, "mpv.exe");
+        foreach (var m in System.Diagnostics.Process.GetProcessesByName("mpv")) { try { if (string.Equals(m.MainModule.FileName, ourMpv, StringComparison.OrdinalIgnoreCase)) m.Kill(); } catch { } }
+        Ok("a player that dies is noticed", await Until(() => player == null && Shown("ResultText").StartsWith("The player stopped")), Shown("ResultText"));
+        OpenClip(clips.First(c => c.Path != open.Path));
+        Ok("and the next clip gets a new player", await Until(() => player != null && info != null && position > 0.2));
         Width = MinWidth; Height = MinHeight; await Task.Delay(300); await Picture("7-small");
         Width = Math.Min(1900, Room.Width - 20); Height = Math.Min(960, Room.Height - 20); ShowDrawer(false); await Task.Delay(300); await Picture("8-large"); await Task.Delay(1500); await Picture("8b-large-later");
         Ok("the picture shows after quick switching", ScreenPicture("8c-large-screen"));

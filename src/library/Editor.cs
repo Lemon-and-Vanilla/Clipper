@@ -89,8 +89,14 @@ public partial class LibraryWindow {
         Dispatcher.BeginInvoke(new Action(() => {                  // after layout, when the video area exists
             if (Find<Border>("PlayerHost").Child != host) return;  // another clip was opened meanwhile, with its own video area
             if (open == null || player != null || host.Handle == IntPtr.Zero) return;
-            try { player = new Mpv(host.Handle); } catch (Exception) { ShowResult("danger", "The player couldn't start. mpv.exe is missing from the app folder."); return; }
-            player.Changed += (name, value) => Dispatcher.BeginInvoke(new Action(() => PlayerChanged(name, value)));
+            Mpv started;
+            try { started = player = new Mpv(host.Handle); } catch (Exception) { ShowResult("danger", "The player couldn't start. mpv.exe is missing from the app folder."); return; }
+            player.Changed += (name, value) => Dispatcher.BeginInvoke(new Action(() => {
+                if (name != "exited") { PlayerChanged(name, value); return; }
+                if (player != started) return;                      // closed with the editor, as it should
+                player.Dispose(); player = null;                    // it died (a graphics driver reset, say): the next clip starts a new one
+                ShowResult("danger", "The player stopped. Open the clip again to play it.");
+            }));
             player.Observe("time-pos");
             player.Observe("pause");
             if (Silent) player.Set("mute", true);
