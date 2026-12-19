@@ -80,7 +80,9 @@ elseif ($Sign) {
     if (-not (Test-Path $private)) { throw "No update key in $Folder. Make one with -New, or put it back with -Restore." }
     $rsa = New-Object Security.Cryptography.RSACng; $rsa.FromXmlString((Unlock))
     if ($Version -notmatch '^\d+(\.\d+){0,3}$') { throw 'Give the version with -Version, for example 1.0.0.' }
-    $signature = $rsa.SignData([byte[]]([Text.Encoding]::UTF8.GetBytes("Clipper-Setup $Version`n") + [IO.File]::ReadAllBytes($Sign)), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)
+    $head = [Text.Encoding]::UTF8.GetBytes("Clipper-Setup $Version`n"); $body = [IO.File]::ReadAllBytes($Sign)
+    $signed = New-Object byte[] ($head.Length + $body.Length); [Buffer]::BlockCopy($head, 0, $signed, 0, $head.Length); [Buffer]::BlockCopy($body, 0, $signed, $head.Length, $body.Length)
+    $signature = $rsa.SignData($signed, [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)
     [IO.File]::WriteAllText("$Sign.sig", [Convert]::ToBase64String($signature))
     Write-Output "Signed $Sign"
 }

@@ -389,7 +389,7 @@ public partial class LibraryWindow {
         DeleteNow();
     }
     void DeleteNow() {
-        if (work != null && open == workClip) { ShowResult("danger", "Not deleted: this clip is being saved or sent. Wait for that to finish, or press Cancel."); return; }
+        if (work != null && open.Path == workClip.Path) { ShowResult("danger", "Not deleted: this clip is being saved or sent. Wait for that to finish, or press Cancel."); return; }
         string path = open.Path;
         // With the clip list showing, carry on with the next clip instead of leaving the editor.
         var list = DrawerOpen ? DrawerClips().ToList() : new List<Clip>();

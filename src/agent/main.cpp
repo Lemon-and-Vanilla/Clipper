@@ -352,8 +352,8 @@ void stopRecorder() {
 // A game closed and another opened inside the minute its recorder still holds. That recorder carries on by itself
 // until its minute is up, and the menu offers to save what it holds.
 void keepEnding() {
+    if (!(app.closing && app.ready && app.recorder && app.target.kind == Target::Game)) return;    // otherwise a held ending stays as it is
     retire(app.ending);
-    if (!(app.closing && app.ready && app.recorder && app.target.kind == Target::Game)) return;
     app.ending = std::move(app.recorder);
     app.endingName = app.target.name;
     logLine("keeping the ending of %s", utf8(app.endingName).c_str());
@@ -909,6 +909,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     n.uID = 1;
     Shell_NotifyIconW(NIM_DELETE, &n);
     stopRecorder();
+    retire(app.ending);                                                // a held ending goes too, before the events it reports to are destroyed
     while (app.retiring > 0) Sleep(20);                                // a save may still be being written
     uiStop();
     logLine("bye");

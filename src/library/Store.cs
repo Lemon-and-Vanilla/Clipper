@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 public static class Data {
@@ -24,25 +25,26 @@ public class Settings {
     readonly Dictionary<string, string> values = new Dictionary<string, string>();
     public Settings() { Load(); }
     // Read fresh each time, because the tray app can change it too.
-    public void Load() {
-        if (!File.Exists(FilePath)) { values.Clear(); return; }
+    public bool Load() {
+        if (!File.Exists(FilePath)) { values.Clear(); return true; }
         string[] lines;
         // Opened so that the tray app can swap the file while it is being read, and kept as it was if that still fails.
         try { using (var s = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(s, Encoding.UTF8)) lines = r.ReadToEnd().Split('\n'); }
-        catch (IOException) { return; }
+        catch (IOException) { return false; }
         values.Clear();
         foreach (var raw in lines) {
             var line = raw.TrimEnd('\r');
             int eq = line.IndexOf('=');
             if (eq > 0 && line[0] != '#') values[line.Substring(0, eq)] = line.Substring(eq + 1);
         }
+        return true;
     }
     public string Get(string key, string otherwise) { string v; return values.TryGetValue(key, out v) ? v : otherwise; }
     public double Get(string key, double otherwise) { double v; return double.TryParse(Get(key, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : otherwise; }
     public bool Get(string key, bool otherwise) { return Get(key, otherwise ? "1" : "0") == "1"; }
     public List<string> List(string key) { return Get(key, "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries).ToList(); }
     public void Set(string key, string value) {
-        Load();
+        for (int i = 0; !Load(); i++) { if (i == 10) throw new IOException("settings.ini is busy"); Thread.Sleep(50); }     // never rewrite it from values that weren't read
         values[key] = value.Replace("\r", "").Replace("\n", "");
         var text = new StringBuilder("# Clip recorder settings. Lists are separated by |\n");
         foreach (var v in values) text.Append(v.Key).Append('=').Append(v.Value).Append('\n');
