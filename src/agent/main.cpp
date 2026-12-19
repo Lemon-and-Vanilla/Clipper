@@ -595,6 +595,7 @@ void loadSettings(bool first) {
     if (app.recorder && (old.clipSeconds != app.settings.clipSeconds || old.clipsFolder != app.settings.clipsFolder || old.mic != app.settings.mic ||
         old.micFallback != app.settings.micFallback || old.voiceApps != app.settings.voiceApps || old.ignoreApps != app.settings.ignoreApps || old.volumeGame != app.settings.volumeGame ||
         old.volumeMic != app.settings.volumeMic || old.volumeVoice != app.settings.volumeVoice || old.volumeOther != app.settings.volumeOther)) app.recorder->send("reload");
+    if (old.clipsFolder != app.settings.clipsFolder) app.savedElsewhere = false;      // a new folder gets its own chance
     if (app.target.kind == Target::Game && listHas(app.settings.neverGames, app.target.exe)) setTarget({});
     updateTray();
 }
