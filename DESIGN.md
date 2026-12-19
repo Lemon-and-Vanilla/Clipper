@@ -181,6 +181,7 @@ The agent is told by Windows whenever the active window changes, and then checks
 
 - The game keeps being captured when you Alt+Tab, and only the game appears in the clip.
 - After a game closes, its buffer stays for 60 seconds so you can still save the ending.
+  If another game opens inside that minute, the old recorder keeps its buffer to the end of the minute and the tray menu shows "Save the ending of <game>" (a LAST GAME row). It never saves a clip by itself. (19 December; the owner's log showed Roblox reopening 20 to 50 seconds after closing four times in one night.)
 - If you manually pick a monitor or window, that choice wins until you turn it off.
 
 ### Anti-cheat rules

@@ -39,6 +39,7 @@ Build output goes to `C:\Dev\build`, outside the repo.
 | `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, and settings changed while recording |
 | `python tests/discord.py` | Sending clips to a channel, against a stand-in for Discord on this PC |
 | `python tests/fps_cost.py` | FPS lost to recording |
+| `python tests/ending.py` | A game closes and another opens inside the minute: the menu still saves the first game's ending. Quit the owner's tray app first only if you want to see the menu; this runs its own test copy |
 | `python tests/updates.py` | Installing, updating from a stand-in for GitHub, and uninstalling a test copy. Run `package.ps1 -Release` first. |
 
 The Python tests open windows and move the mouse, so don't use the PC while they run. They only send input to their own windows.
