@@ -3,7 +3,7 @@ Needs package.ps1 -Release first (it makes C:\\Dev\\build\\release\\Clipper-Setu
 The test copy has its own name, folders and registry values, so the real Clipper is never touched. Keys are never pressed."""
 import ctypes, hashlib, re, http.server, json, os, shutil, subprocess, sys, threading, time, winreg
 
-SETUP = r"C:\Dev\build\release\Clipper-Setup.exe"
+SETUP = os.environ.get("CLIPPER_TEST_RELEASE", r"C:\Dev\build\release") + r"\Clipper-Setup.exe"      # a release made with package.ps1 -ReleaseFolder
 DIR = r"C:\Dev\build\update-test"
 FOLDER = DIR + r"\Programs\Clipper"
 NAME = "ClipperUpdTest"                                            # "Clipper" + CLIPPER_TEST_NAME
@@ -30,7 +30,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
                 {"name": "notes.txt", "browser_download_url": f"http://127.0.0.1:{port}/nothing"},
                 {"name": "Clipper-Setup.exe", "browser_download_url": release["url"] or f"http://127.0.0.1:{port}/download", "digest": release["digest"] or SUM}]
                 + ([{"name": "Clipper-Setup.exe.sig", "browser_download_url": f"http://127.0.0.1:{port}/sig"}] if release["sig"] != "missing" else [])}).encode())
-        if self.path == "/sig": return self.answer(200, open(KEY + (r"\setup.exe.sig" if release["sig"] == "good" else r"\other.txt.sig"), "rb").read(), "text/plain")
+        if self.path == "/sig": return self.answer(200, open(KEY + {"good": r"\setup.exe.sig", "replay": r"\replay.exe.sig"}.get(release["sig"], r"\other.txt.sig"), "rb").read(), "text/plain")
         if self.path == "/download":                               # GitHub sends downloads on to another address
             self.send_response(302); self.send_header("Location", "/files/setup"); self.send_header("Content-Length", "0"); self.end_headers(); return
         if self.path == "/files/setup": return self.answer(200, open(KEY + r"\setup.exe", "rb").read(), "application/octet-stream")
@@ -64,15 +64,17 @@ open(FOLDER + r"\discord.key", "wb").write(b"stand-in")         # must survive a
 # A key of the test's own, made like the owner's: the setup signed with it, and another file signed to get a wrong signature.
 def sign_tool(*a): subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "signing-key.ps1"), *a, "-Folder", KEY], check=True, capture_output=True)
 sign_tool("-New", "-NoBackup"); shutil.copy(SETUP, KEY + r"\setup.exe"); open(KEY + r"\other.txt", "w").write("not the setup")
-sign_tool("-Sign", KEY + r"\setup.exe"); sign_tool("-Sign", KEY + r"\other.txt")
+shutil.copy(SETUP, KEY + r"\replay.exe")
+sign_tool("-Sign", KEY + r"\setup.exe", "-Version", VERSION); sign_tool("-Sign", KEY + r"\other.txt", "-Version", VERSION)
+sign_tool("-Sign", KEY + r"\replay.exe", "-Version", "0.0.5")      # the same setup, signed long ago for an old version
 # The real release must be signed with the owner's key, the one built into Clipper.
 built_in = re.search(r'UpdateKey = "([^"]+)"', open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "library", "Updates.cs"), encoding="utf-8").read())[1]
 open(DIR + r"\built-in-key.xml", "w").write(built_in)
 check = subprocess.run(["powershell", "-NoProfile", "-Command", "Add-Type -A System.Core; $r = New-Object Security.Cryptography.RSACng; $r.FromXmlString([IO.File]::ReadAllText($env:K)); "
-    "$r.VerifyData([IO.File]::ReadAllBytes($env:F), [Convert]::FromBase64String([IO.File]::ReadAllText($env:F + '.sig')), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)"],
-    env={**os.environ, "K": DIR + r"\built-in-key.xml", "F": SETUP}, capture_output=True, text=True)
+    "$r.VerifyData([byte[]]([Text.Encoding]::UTF8.GetBytes(\"Clipper-Setup $env:V`n\") + [IO.File]::ReadAllBytes($env:F)), [Convert]::FromBase64String([IO.File]::ReadAllText($env:F + '.sig')), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)"],
+    env={**os.environ, "K": DIR + r"\built-in-key.xml", "F": SETUP, "V": VERSION}, capture_output=True, text=True)
 check = (check.stdout + check.stderr).strip()
-ok("the release is signed with the key built into Clipper", check == "True", check)
+ok("the release is signed with the key built into Clipper, for this version", check == "True", (check + " (if False: package.ps1 -Release hasn't been run since the signing changed)")[:200])
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake); threading.Thread(target=server.serve_forever, daemon=True).start()
 env = {**os.environ, "CLIPPER_TEST_NAME": "UpdTest", "CLIPPER_TEST_UPDATES": f"http://127.0.0.1:{server.server_port}",
        "LOCALAPPDATA": DIR + r"\local", "APPDATA": DIR + r"\roaming",
@@ -107,6 +109,7 @@ try:
     release["digest"] = None
     release["sig"] = "missing"; r = library("--download-update"); ok("an unsigned version is refused", r.startswith("download-failed\t") and "isn't signed" in r, r)
     release["sig"] = "bad"; r = library("--download-update"); ok("a version signed wrongly is refused", r.startswith("download-failed\t") and "update key" in r, r)
+    release["sig"] = "replay"; r = library("--download-update"); ok("an old signed setup under a newer version is refused", r.startswith("download-failed\t") and "update key" in r, r)
     release["sig"] = "good"
 
     k32 = ctypes.windll.kernel32; k32.CreateFileW.restype = ctypes.c_void_p

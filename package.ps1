@@ -1,6 +1,7 @@
 # Puts a ready-to-use copy in C:\Dev\Clipper. Your settings, favorites and thumbnails there are kept.
 # -Release instead makes C:\Dev\build\release\Clipper-Setup.exe, the installer for friends and for updates.
-param([string]$To = 'C:\Dev\Clipper', [switch]$Release)
+# -ReleaseFolder and -KeyFolder are for trying the release steps without touching the real release or key.
+param([string]$To = 'C:\Dev\Clipper', [switch]$Release, [string]$ReleaseFolder = 'C:\Dev\build\release', [string]$KeyFolder = (Join-Path $env:USERPROFILE 'Clipper Key'))
 $ErrorActionPreference = 'Stop'
 & "$PSScriptRoot\build.ps1"
 $bin = 'C:\Dev\build\app'
@@ -8,7 +9,7 @@ $bin = 'C:\Dev\build\app'
 $programs = "$bin\agent.exe", "$bin\recorder.exe", "$bin\library.exe", "$bin\ffmpeg.exe", "$bin\ffprobe.exe", "$bin\mpv.exe", "$bin\*.dll", "$bin\version.txt"
 
 if ($Release) {
-    $out = 'C:\Dev\build\release'; $files = "$out\files"
+    $out = $ReleaseFolder; $files = "$out\files"
     if (Test-Path $out) { Remove-Item -Recurse -Force $out }
     New-Item -ItemType Directory -Force $files, "$files\licenses" | Out-Null
     Copy-Item ($programs + "$bin\uninstall.exe") $files
@@ -25,7 +26,7 @@ if ($Release) {
         "/res:C:\Dev\build\cmake\generated\Lumen.xaml,Lumen.xaml" "/res:$PSScriptRoot\src\library\Theme.xaml,Theme.xaml" "$PSScriptRoot\src\setup\Setup.cs"
     if ($LASTEXITCODE) { throw 'Building the setup failed.' }
     # Installed copies only accept an update signed with the owner's key: upload Clipper-Setup.exe.sig next to it.
-    & "$PSScriptRoot\signing-key.ps1" -Sign "$out\Clipper-Setup.exe"
+    & "$PSScriptRoot\signing-key.ps1" -Folder $KeyFolder -Sign "$out\Clipper-Setup.exe" -Version (Get-Content "$bin\version.txt").Trim()
     Write-Output ("Made {0}\Clipper-Setup.exe, version {1} ({2:0} MB). Its GitHub release must be tagged v{1} and carry Clipper-Setup.exe.sig too." -f $out, (Get-Content "$bin\version.txt"), ((Get-Item "$out\Clipper-Setup.exe").Length / 1MB))
     return
 }

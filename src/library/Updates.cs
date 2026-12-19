@@ -98,7 +98,7 @@ public static class Updates {
                     sum = string.Concat(h.ComputeHash(f).Select(b => b.ToString("x2")));
                 if (sum != found[2].Substring(7).ToLowerInvariant()) { File.Delete(to + ".partial"); throw new Exception("The download doesn't match the release. Try again later."); }
             }
-            if (!SignedByOwner(File.ReadAllBytes(to + ".partial"), signature)) { File.Delete(to + ".partial"); throw new Exception("This version isn't signed with Clipper's update key, so it won't be installed."); }
+            if (!SignedByOwner(File.ReadAllBytes(to + ".partial"), found[0], signature)) { File.Delete(to + ".partial"); throw new Exception("This version isn't signed with Clipper's update key, so it won't be installed."); }
             if (File.Exists(to)) File.Delete(to);
             File.Move(to + ".partial", to);
             Say("downloaded\t" + to);
@@ -106,13 +106,21 @@ public static class Updates {
         } catch (Exception e) { Say("download-failed\t" + Line(e.Message)); return 1; }
     }
 
-    public static bool SignedByOwner(byte[] file, byte[] signature) {
+    // What is signed is the version and then the file, so an old signed setup can't be uploaded under a newer tag.
+    public static byte[] Signed(string version, byte[] file) {
+        var head = System.Text.Encoding.UTF8.GetBytes("Clipper-Setup " + version + "\n");
+        var all = new byte[head.Length + file.Length];
+        head.CopyTo(all, 0); file.CopyTo(all, head.Length);
+        return all;
+    }
+
+    public static bool SignedByOwner(byte[] file, string version, byte[] signature) {
         string key = UpdateKey;
         if (Test() != null && Environment.GetEnvironmentVariable("CLIPPER_TEST_UPDATE_KEY") != null) key = File.ReadAllText(Environment.GetEnvironmentVariable("CLIPPER_TEST_UPDATE_KEY"));   // tests sign with their own key
         try {
             using (var rsa = new System.Security.Cryptography.RSACng()) {
                 rsa.FromXmlString(key);
-                return rsa.VerifyData(file, signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pss);
+                return rsa.VerifyData(Signed(version, file), signature, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pss);
             }
         } catch (Exception) { return false; }
     }

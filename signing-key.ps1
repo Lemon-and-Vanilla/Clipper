@@ -1,10 +1,11 @@
 # The key that signs Clipper's updates. Installed copies only install an update signed with it.
 #   -New              make the key (once), plus a password-protected backup
 #   -Restore <file>   put the key back from a backup, on this PC (asks for the backup's password)
-#   -Sign <file>      write <file>.sig (package.ps1 -Release does this)
+#   -Sign <file> -Version <1.0.0>   write <file>.sig (package.ps1 -Release does this). The version is signed with the file,
+#                     so the release on GitHub must carry exactly that version in its tag (v1.0.0).
 # The key lives in "Clipper Key" in your user folder, encrypted so only your Windows account on this PC can use it.
 # -Folder picks another folder and -NoBackup skips the backup: for tests only.
-param([switch]$New, [string]$Restore, [string]$Sign, [string]$Folder = (Join-Path $env:USERPROFILE 'Clipper Key'), [switch]$NoBackup)
+param([switch]$New, [string]$Restore, [string]$Sign, [string]$Version, [string]$Folder = (Join-Path $env:USERPROFILE 'Clipper Key'), [switch]$NoBackup)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
 $private = Join-Path $Folder 'update-key.private'
@@ -78,8 +79,9 @@ elseif ($Restore) {
 elseif ($Sign) {
     if (-not (Test-Path $private)) { throw "No update key in $Folder. Make one with -New, or put it back with -Restore." }
     $rsa = New-Object Security.Cryptography.RSACng; $rsa.FromXmlString((Unlock))
-    $signature = $rsa.SignData([IO.File]::ReadAllBytes($Sign), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)
+    if ($Version -notmatch '^\d+(\.\d+){0,3}$') { throw 'Give the version with -Version, for example 1.0.0.' }
+    $signature = $rsa.SignData([byte[]]([Text.Encoding]::UTF8.GetBytes("Clipper-Setup $Version`n") + [IO.File]::ReadAllBytes($Sign)), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pss)
     [IO.File]::WriteAllText("$Sign.sig", [Convert]::ToBase64String($signature))
     Write-Output "Signed $Sign"
 }
-else { Write-Output 'Use -New, -Restore <backup file> or -Sign <file>.' }
+else { Write-Output 'Use -New, -Restore <backup file> or -Sign <file> -Version <version>.' }
