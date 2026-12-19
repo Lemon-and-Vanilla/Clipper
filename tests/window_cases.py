@@ -46,6 +46,12 @@ ok("and cleared when it appears", ["picture", "none"] in lines and ["picture", "
 lines, alive = run("resize", 28)
 ok("a resize, then a still window, keeps recording", alive and not any(l[0] == "error" for l in lines), str([l for l in lines if l[0] == "error"]))
 
+# A laptop whose first graphics chip has no encoder: Windows' pick is played by a software device, and recording must move to a real chip.
+os.environ["CLIPPER_TEST_FIRST_SOFTWARE"] = "1"
+lines, alive = run("plain", 8)
+del os.environ["CLIPPER_TEST_FIRST_SOFTWARE"]
+ok("a first chip without an encoder falls back to another", alive and any(l[0] == "ready" for l in lines) and not any(l[0] == "error" for l in lines), str(lines[:3]))
+
 ini = APP + r"\settings.ini"; kept = open(ini, encoding="utf-8").read() if os.path.exists(ini) else None
 game = subprocess.Popen([GAME, "--mode", "windowed", "--load", "300", "--cap", "60", "--seconds", "60"], stdout=subprocess.DEVNULL)
 try:

@@ -44,8 +44,9 @@ struct Device {
     wgdx::Direct3D11::IDirect3DDevice winrt{nullptr};
     UINT vendor = 0;
 
-    Device() {
-        check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+    // No adapter: Windows' own pick. Some laptops pick the Intel chip even when an NVIDIA or AMD one has the encoder.
+    explicit Device(IDXGIAdapter* chosen = nullptr, bool software = false) {
+        check_hresult(D3D11CreateDevice(chosen, chosen ? D3D_DRIVER_TYPE_UNKNOWN : software ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE, nullptr,
                                         D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0,
                                         D3D11_SDK_VERSION, d3d.put(), nullptr, context.put()));
         context.as<ID3D11Multithread>()->SetMultithreadProtected(TRUE);
@@ -158,6 +159,22 @@ private:
 };
 
 // The graphics card's own video encoder.
+// The graphics chips, those that usually have an encoder first.
+std::vector<com_ptr<IDXGIAdapter1>> hardwareAdapters() {
+    std::vector<com_ptr<IDXGIAdapter1>> found;
+    com_ptr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())))) return found;
+    com_ptr<IDXGIAdapter1> adapter;
+    for (UINT i = 0; factory->EnumAdapters1(i, adapter.put()) == S_OK; ++i, adapter = nullptr) {
+        DXGI_ADAPTER_DESC1 desc{};
+        adapter->GetDesc1(&desc);
+        if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) found.push_back(adapter);
+    }
+    auto rank = [](const com_ptr<IDXGIAdapter1>& a) { DXGI_ADAPTER_DESC1 d{}; a->GetDesc1(&d); return d.VendorId == 0x10DE || d.VendorId == 0x1002 ? 0 : 1; };
+    std::stable_sort(found.begin(), found.end(), [&](auto& a, auto& b) { return rank(a) < rank(b); });
+    return found;
+}
+
 class Encoder {
 public:
     Encoder(Device& device, int width, int height, const VideoOptions& options) {
@@ -474,8 +491,20 @@ VideoRecorder::VideoRecorder(Target target, VideoOptions options, ReplayBuffer& 
 VideoRecorder::~VideoRecorder() { stop(); }
 
 void VideoRecorder::start() {
-    impl->device = std::make_unique<Device>();
-    impl->open();
+    // Windows' pick first. If no encoder opens on it, try the other graphics chips (a laptop's NVIDIA next to its Intel).
+    std::string firstProblem;
+    auto attempt = [&](IDXGIAdapter* adapter, bool software) {
+        try { impl->device = std::make_unique<Device>(adapter, software); impl->open(); return true; }
+        catch (const winrt::hresult_error& e) { if (firstProblem.empty()) firstProblem = utf8(e.message()); }
+        catch (const std::exception& e) { if (firstProblem.empty()) firstProblem = e.what(); }
+        logLine("that graphics chip didn't work: %s", firstProblem.c_str());
+        impl->converter.reset(); impl->encoder.reset(); impl->capture.reset(); impl->device.reset();
+        return false;
+    };
+    // Tests: start on a software device, which has no encoder, to play a laptop whose first chip is the wrong one.
+    bool started = attempt(nullptr, getenv("CLIPPER_TEST_FIRST_SOFTWARE") != nullptr);
+    if (!started) for (auto& adapter : hardwareAdapters()) if ((started = attempt(adapter.get(), false))) break;
+    if (!started) throw std::runtime_error(firstProblem);
     impl->thread = std::thread([this] {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         try { impl->run(); }
