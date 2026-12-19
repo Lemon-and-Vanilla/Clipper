@@ -5,6 +5,8 @@
 #include "../src/recorder/pacer.h"
 #include "../src/recorder/resampler.h"
 
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <set>
 
@@ -217,6 +219,16 @@ static void testSettingsEdit() {
     CHECK(now.hotkey == L"Ctrl+Shift+K", "the library's hotkey was lost: %ls", now.hotkey.c_str());
     CHECK(now.alwaysGames.size() == 1 && now.alwaysGames[0] == L"mygame.exe", "the tray app's own change was lost");
     CHECK(tray.alwaysGames.size() == 1, "the tray app doesn't show its own change");
+    {   // A folder with accents and kanji, and a key this version doesn't know, both survive another program's save.
+        Settings a; a.load(); a.clipsFolder = L"D:\\Clips \u00C9toile \u65E5\u672C";
+        a.save();
+        { std::ofstream add(file, std::ios::app | std::ios::binary); add << "from_a_newer_version=keep me\n"; }
+        Settings b; b.load(); b.hotkey = L"Alt+F9"; b.save();
+        Settings c; c.load();
+        CHECK(c.clipsFolder == L"D:\\Clips \u00C9toile \u65E5\u672C", "the folder name was damaged: %ls", c.clipsFolder.c_str());
+        std::ifstream in(file, std::ios::binary); std::string text((std::istreambuf_iterator<char>(in)), {});
+        CHECK(text.find("from_a_newer_version=keep me") != std::string::npos, "an unknown key was dropped");
+    }
     std::filesystem::remove(file);
     Settings::testPath.clear();
 }
