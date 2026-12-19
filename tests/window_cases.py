@@ -12,7 +12,7 @@ $f.StartPosition = "Manual"; $f.Left = 40; $f.Top = 40; $f.BackColor = [Drawing.
 if ($case -like "*minimized*") { $f.WindowState = "Minimized" }
 $t = New-Object Windows.Forms.Timer; $t.Interval = 100; $script:n = 0
 $t.Add_Tick({ $script:n++
-  if ($script:n -le 100 -and $case -ne "minimized") { $f.BackColor = [Drawing.Color]::FromArgb(($script:n * 20) % 255, 60, 80) }
+  if (($script:n -le 100 -or ($case -eq "minimized-then-shown" -and $script:n -le 300)) -and $case -ne "minimized") { $f.BackColor = [Drawing.Color]::FromArgb(($script:n * 20) % 255, 60, 80) }
   if ($script:n -eq 100 -and $case -eq "resize") { $f.Width = 900; $f.Height = 560 }      # then nothing changes
   if ($script:n -eq 100 -and $case -eq "minimized-then-shown") { $f.WindowState = "Normal" }
   if ($script:n -ge 400) { $f.Close() } }.GetNewClosure())
