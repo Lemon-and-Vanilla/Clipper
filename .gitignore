@@ -15,3 +15,6 @@ CLAUDE.local.md
 .claude/settings.local.json
 target/
 *.log
+
+# Handoff notes hold open decisions; this repo is public, so they stay on disk only
+HANDOFF-*.md
