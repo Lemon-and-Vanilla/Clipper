@@ -246,7 +246,13 @@ static int run(const Arguments& args) {
         if (noPicture != toldNoPicture) { say(noPicture ? "picture\tnone" : "picture\tok"); toldNoPicture = noPicture; }
 
         // The encoder stopped producing anything: end now, and the tray app starts a fresh recorder.
-        if (buffer.newestTime(kVideo) > 0 && now - buffer.newestTime(kVideo) > 8000) { say("error\tvideo stalled"); code = 4; break; }
+        if (buffer.newestTime(kVideo) > 0 && now - buffer.newestTime(kVideo) > 8000) {
+            say("error\tvideo stalled"); code = 4;
+            // Leaving waits for the video thread, which is the one that may be stuck in the driver. The tray app only
+            // restarts a recorder that has ended, and this one would keep answering "status", so end it regardless.
+            std::thread([] { Sleep(10000); TerminateProcess(GetCurrentProcess(), 4); }).detach();
+            break;
+        }
 
         if (audio && now - clockStart > 5000) {
             // Noise gates send pure silence whenever nobody talks, so a quiet mic only looks wrong after a long time.
