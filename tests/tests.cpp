@@ -180,6 +180,9 @@ static void testGames() {
     is(L"D:\\SteamLibrary\\steamapps\\common\\wallpaper_engine\\wallpaper64.exe", L"", L"", NotGame, L"");
     is(L"D:\\SteamLibrary\\steamapps\\common\\Phasmophobia\\UnityCrashHandler64.exe", L"", L"", NotGame, L"");
     is(L"E:\\SteamLibrary\\steamapps\\common\\New Game\\game.exe", L"", L"", Game, L"New Game");
+    is(L"E:\\SteamLibrary\\steamapps\\common\\Crashlands\\Crashlands.exe", L"", L"", Game, L"Crashlands");       // "crash" in a game's own name
+    is(L"E:\\SteamLibrary\\steamapps\\common\\New Game\\crashpad_handler.exe", L"", L"", NotGame, L"");
+    is(L"E:\\SteamLibrary\\steamapps\\common\\New Game\\CrashReportClient.exe", L"", L"", NotGame, L"");
     is(L"C:\\XboxGames\\Halo Infinite\\Content\\HaloInfinite.exe", L"", L"", Game, L"Halo Infinite");
     is(L"C:\\Program Files\\Epic Games\\Fortnite\\FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping.exe", L"", L"", Game, L"Fortnite");
     is(L"C:\\Program Files\\Google\\Chrome\\chrome.exe", L"YouTube", L"", NotGame, L"");

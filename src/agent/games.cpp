@@ -108,7 +108,7 @@ Identity identify(const WindowInfo& window, const std::vector<InstalledGame>& in
 
     // Helper programs that sit in game folders but aren't the game.
     bool helper = false;
-    for (const wchar_t* word : {L"crash", L"launcher", L"setup", L"redist", L"webhelper", L"anticheat", L"_be.exe", L"_eac.exe", L"bootstrapper", L"updater", L"cefprocess"})
+    for (const wchar_t* word : {L"crashhandler", L"crashreport", L"crashpad", L"crashsender", L"crash_", L"launcher", L"setup", L"redist", L"webhelper", L"anticheat", L"_be.exe", L"_eac.exe", L"bootstrapper", L"updater", L"cefprocess"})
         helper = helper || contains(exe, word);
     // Steam also sells tools. These are not games.
     for (const wchar_t* folder : {L"\\wallpaper_engine\\", L"\\steamworks shared\\", L"\\steamvr\\", L"\\soundpad\\", L"\\blender\\", L"\\aseprite\\", L"\\obs studio\\",
