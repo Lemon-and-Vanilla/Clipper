@@ -98,7 +98,9 @@ public static class ClipStore {
         var clips = new List<Clip>();
         if (!Directory.Exists(folder)) return clips;
         var root = new DirectoryInfo(folder);
-        foreach (var dir in new[] { root }.Concat(root.EnumerateDirectories())) {
+        List<DirectoryInfo> subfolders;
+        try { subfolders = root.EnumerateDirectories().ToList(); } catch (Exception) { subfolders = new List<DirectoryInfo>(); }     // one unreadable folder shouldn't empty the library
+        foreach (var dir in new[] { root }.Concat(subfolders)) {
             IEnumerable<FileInfo> files;
             try { files = dir.EnumerateFiles("*.mp4").ToList(); } catch (Exception) { continue; }     // no permission: skip it
             foreach (var f in files) {

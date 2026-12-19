@@ -119,7 +119,10 @@ public partial class LibraryWindow : Window {
             DwmSetWindowAttribute(h, 20, ref on, 4);
             DwmSetWindowAttribute(h, 35, ref color, 4);
         };
-        Find<Button>("OpenFolder").Click += (s, e) => { Directory.CreateDirectory(Settings.ClipsFolder); Process.Start("explorer.exe", Media.Quote(Settings.ClipsFolder)); };
+        Find<Button>("OpenFolder").Click += (s, e) => {
+            try { Directory.CreateDirectory(Settings.ClipsFolder); Process.Start("explorer.exe", Media.Quote(Settings.ClipsFolder)); }
+            catch (Exception) { ShowWorkNote("danger", "Clips folder not found: " + Settings.ClipsFolder + ". Is the drive plugged in?"); }    // a drive that isn't there can't be made
+        };
         Find<Button>("OpenSettings").Click += (s, e) => ShowSettings();
         Find<Button>("SettingsBack").Click += (s, e) => ShowLibrary();
         var search = Find<TextBox>("Search");
@@ -254,9 +257,10 @@ public partial class LibraryWindow : Window {
         if (Scroller(grid) != null) Scroller(grid).ScrollToVerticalOffset(at);
         Find<TextBlock>("Count").Text = total.ToString();
         Find<StackPanel>("Empty").Visibility = total == 0 ? Visibility.Visible : Visibility.Collapsed;
-        bool nothing = clips.Count == 0;
-        Find<TextBlock>("EmptyTitle").Text = nothing ? "No clips yet" : "Nothing matches";
-        Find<TextBlock>("EmptyText").Text = nothing ? "Start a game and press " + Settings.Get("hotkey", "Alt+F8") + " after something good happens." : "Try a different search or filter.";
+        bool nothing = clips.Count == 0, gone = nothing && !Directory.Exists(Path.GetPathRoot(Settings.ClipsFolder));       // the drive is missing; a folder not made yet is just "no clips"
+        Find<TextBlock>("EmptyTitle").Text = gone ? "Clips folder not found" : nothing ? "No clips yet" : "Nothing matches";
+        Find<TextBlock>("EmptyText").Text = gone ? "Clipper looks for clips in " + Settings.ClipsFolder + ". If that's on a drive that isn't plugged in, plug it in. Otherwise pick another folder in Settings."
+            : nothing ? "Start a game and press " + Settings.Get("hotkey", "Alt+F8") + " after something good happens." : "Try a different search or filter.";
     }
     static ScrollViewer Scroller(DependencyObject o) {
         if (VisualTreeHelper.GetChildrenCount(o) == 0) return null;

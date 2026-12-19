@@ -128,6 +128,12 @@ public partial class LibraryWindow {
         Find<TextBox>("Search").Text = "nothing like this"; await Task.Delay(100);
         Ok("empty message", Find<StackPanel>("Empty").Visibility == Visibility.Visible);
         Find<TextBox>("Search").Text = "";
+        // A clips folder on a drive that isn't there says so, instead of "No clips yet".
+        string realFolder = Settings.Get("clips_folder", ""), missing = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".Select(l => l + @":\").First(d => !Directory.Exists(d)) + "Clips";
+        Settings.Set("clips_folder", missing); Reload();
+        Ok("a missing drive is named", await Until(() => clips.Count == 0 && Find<TextBlock>("EmptyTitle").Text == "Clips folder not found" && Find<TextBlock>("EmptyText").Text.Contains(missing)), Find<TextBlock>("EmptyTitle").Text);
+        Settings.Set("clips_folder", realFolder); Reload();
+        await Until(() => clips.Count == all);
 
         var first = clips.First(c => c.Game == "Roblox"); var second = clips.First(c => c.Game == "Minecraft");
         OpenClip(first);
