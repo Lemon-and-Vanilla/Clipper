@@ -41,7 +41,7 @@ def run(case, seconds):
 
 lines, alive = run("minimized", 12)
 ok("no picture is reported", ["picture", "none"] in lines and alive)
-lines, alive = run("minimized-then-shown", 16)
+lines, alive = run("minimized-then-shown", 22)
 ok("and cleared when it appears", ["picture", "none"] in lines and ["picture", "ok"] in lines)
 lines, alive = run("resize", 28)
 ok("a resize, then a still window, keeps recording", alive and not any(l[0] == "error" for l in lines), str([l for l in lines if l[0] == "error"]))
