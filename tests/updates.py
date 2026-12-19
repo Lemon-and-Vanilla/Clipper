@@ -33,6 +33,9 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if self.path == "/sig": return self.answer(200, open(KEY + {"good": r"\setup.exe.sig", "replay": r"\replay.exe.sig"}.get(release["sig"], r"\other.txt.sig"), "rb").read(), "text/plain")
         if self.path == "/download":                               # GitHub sends downloads on to another address
             self.send_response(302); self.send_header("Location", "/files/setup"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.path == "/files/setup" and release.get("cut"):     # the connection drops half way through
+            body = open(KEY + r"\setup.exe", "rb").read()
+            self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body[:len(body) // 2]); self.wfile.flush(); self.close_connection = True; return
         if self.path == "/files/setup": return self.answer(200, open(KEY + r"\setup.exe", "rb").read(), "application/octet-stream")
         self.answer(404, b"")
     def answer(self, code, body, kind="application/json"):
@@ -110,7 +113,9 @@ try:
     release["sig"] = "missing"; r = library("--download-update"); ok("an unsigned version is refused", r.startswith("download-failed\t") and "isn't signed" in r, r)
     release["sig"] = "bad"; r = library("--download-update"); ok("a version signed wrongly is refused", r.startswith("download-failed\t") and "update key" in r, r)
     release["sig"] = "replay"; r = library("--download-update"); ok("an old signed setup under a newer version is refused", r.startswith("download-failed\t") and "update key" in r, r)
-    release["sig"] = "good"
+    release["sig"] = "good"; release["cut"] = True
+    r = library("--download-update"); ok("a download cut short is refused", r.startswith("download-failed\t"), r)
+    release["cut"] = False
 
     k32 = ctypes.windll.kernel32; k32.CreateFileW.restype = ctypes.c_void_p
     lock = k32.CreateFileW(FOLDER + r"\ffprobe.exe", 0x80000000, 0, None, 3, 0, None)    # held with no sharing: it can't be moved
