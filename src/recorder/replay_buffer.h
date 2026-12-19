@@ -85,6 +85,8 @@ private:
             keys.pop_front();
             while (!streams[kVideo].empty() && streams[kVideo].front().time < keys.front()) popFront(kVideo);
         }
+        // An encoder that never sends a second keyframe would otherwise grow without end: start over instead of eating the PC's memory.
+        if (bytes > limit + limit / 2) dropAll();
         const double oldest = keys.empty() ? newest[kMix] - keep : keys.front();
         for (int i = kMix; i < kStreams; ++i) while (!streams[i].empty() && streams[i].front().time < oldest - 50) popFront(i);
     }

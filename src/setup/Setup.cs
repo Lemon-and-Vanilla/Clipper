@@ -34,7 +34,7 @@ public static class Setup {
     static int Main(string[] all) {
         bool yes = all.Contains("--yes");
         var args = all.Where(a => a != "--yes").ToArray();
-        string mode = args.Length > 0 ? args[0] : "--install";
+        string mode = args.Length > 0 ? args[0] : Path.GetFileName(Environment.GetCommandLineArgs()[0]).Equals("uninstall.exe", StringComparison.OrdinalIgnoreCase) ? "--uninstall" : "--install";     // double-clicked uninstall.exe uninstalls
         string folder = (args.Length > 1 ? Path.GetFullPath(args[1]) : mode == "--uninstall" ? AppDomain.CurrentDomain.BaseDirectory
                       : Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"), "Programs", "Clipper")).TrimEnd('\\');
         if (mode == "--to") mode = "--install";

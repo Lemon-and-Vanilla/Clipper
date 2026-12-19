@@ -151,6 +151,10 @@ static void testBuffer() {
     ReplayBuffer capped(120000, 1 << 20);                                     // the memory cap wins over the length
     for (int i = 0; i < 60 * 60; ++i) capped.push(kVideo, i * 1000.0 / 60, fakePacket(10000, i % 60 == 0));
     CHECK(capped.size() < (2 << 20), "%zu bytes", capped.size());
+
+    ReplayBuffer oneKey(120000, 1 << 20);                                     // an encoder that sends a single keyframe can't grow it without end
+    for (int i = 0; i < 60 * 60; ++i) oneKey.push(kVideo, i * 1000.0 / 60, fakePacket(10000, i == 0));
+    CHECK(oneKey.size() < (2 << 20), "one keyframe: %zu bytes", oneKey.size());
 }
 
 static void testNames() {
