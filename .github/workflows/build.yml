@@ -1,0 +1,48 @@
+# Builds Clipper on GitHub's Windows machines, the same steps as build.ps1 on the owner's PC.
+# It makes a downloadable copy of the programs as a build artifact. It does not sign anything,
+# make a release or touch the owner's installed copy.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: choco install ninja -y --no-progress
+
+      # build.ps1 expects the tools in C:\Dev\build\tools, so they are put there.
+      # Each download is checked against a fixed SHA-256 so a changed file fails the build.
+      - name: Download FFmpeg (LGPL shared build) and mpv
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\Dev\build\tools\downloads | Out-Null
+          $ff = 'C:\Dev\build\tools\downloads\ffmpeg.zip'
+          $mpv = 'C:\Dev\build\tools\downloads\mpv.zip'
+          Invoke-WebRequest -Uri 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip' -OutFile $ff
+          Invoke-WebRequest -Uri 'https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-pc-windows-msvc.zip' -OutFile $mpv
+          if ((Get-FileHash $ff -Algorithm SHA256).Hash -ne '34EAB2E1DAF6A3A43F5C2C483134D5E9F94EC50BE1C6B2172ED6C5010B4DF4DD') { throw 'FFmpeg download does not match the expected file.' }
+          if ((Get-FileHash $mpv -Algorithm SHA256).Hash -ne '8DD69CBAB079086765FA5D873C09513B2834B85D146C1301718A757E8C0595EF') { throw 'mpv download does not match the expected file.' }
+          Expand-Archive $ff C:\Dev\build\tools\ffmpeg
+          Expand-Archive $mpv C:\Dev\build\tools\mpv
+
+      - name: Build (without the desktop tests)
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -NoTests
+
+      - name: Save the built programs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Clipper-build
+          path: C:\Dev\build\app
+          if-no-files-found: error
