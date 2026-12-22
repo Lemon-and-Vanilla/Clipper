@@ -201,6 +201,12 @@ static void testGames() {
     is(L"d:\\steamlibrary\\steamapps\\common\\GarrysMod\\bin\\win64\\gmod.exe", L"", L"", NotGame, L"");
 }
 
+static void testDefaultClips() {
+    CHECK(defaultClips(1000ull << 30) == L"D:\\Clips", "a big D: drive gets the clips");
+    CHECK(defaultClips(0).ends_with(L"\\Clips") && !defaultClips(0).starts_with(L"D:\\Clips"), "no D: drive: Videos");
+    CHECK(defaultClips(20ull << 30) == defaultClips(0), "a small D: (a recovery partition) isn't used");
+}
+
 static void testSettingsEdit() {
     // The tray app holds an old copy while the library saves a new hotkey; the tray app's own change must not undo it.
     const auto file = std::filesystem::temp_directory_path() / L"clipper-settings-test.ini";
@@ -255,6 +261,7 @@ int main() {
     testNames();
     testGames();
     testSettingsEdit();
+    testDefaultClips();
     testOverlaps();
     printf("%d passed, %d failed\n", g_passed, g_failed);
     return g_failed ? 1 : 0;

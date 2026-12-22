@@ -61,7 +61,8 @@ public class Settings {
         get {
             var f = Get("clips_folder", "");
             if (f != "") return f;
-            return new DriveInfo("D").DriveType == DriveType.Fixed ? @"D:\Clips" : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Clips");
+            var d = new DriveInfo("D");              // same rule as defaultClips() in src/common/settings.cpp
+            return d.DriveType == DriveType.Fixed && d.IsReady && d.TotalSize >= 100L << 30 ? @"D:\Clips" : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Clips");
         }
     }
 }

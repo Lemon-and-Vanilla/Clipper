@@ -284,6 +284,13 @@ struct AudioRecorder::Impl {
         volume[kVoice] = float(s.volumeVoice); volume[kOther] = float(s.volumeOther);
     }
 
+    // CLIPPER_TEST_SOUND_FAILS=N: mixing breaks from 4 s after the start until N seconds later.
+    void failForTests() {
+        static const double seconds = [] { wchar_t t[16]{}; GetEnvironmentVariableW(L"CLIPPER_TEST_SOUND_FAILS", t, 16); return _wtof(t); }();
+        const double at = nowMs() - clockStart - 4000;
+        if (seconds > 0 && at > 0 && at < seconds * 1000) throw std::runtime_error("made to fail by a test");
+    }
+
     void mix() {
         constexpr int kBlock = 1024;
         int64_t pos = std::max<int64_t>(0, int64_t((nowMs() - clockStart - kLatency) * kPerMs));
@@ -291,6 +298,7 @@ struct AudioRecorder::Impl {
         std::vector<float> full(kBlock * 2), one(kBlock * 2);
         for (bool last = false; !last;) {
             last = stopping;                                // one final round, up to this very moment
+            failForTests();
             const int64_t ready = int64_t((nowMs() - clockStart - (last ? 0 : kLatency)) * kPerMs);
             if (ready - pos > kRing) {                      // slept or froze: skip the gap
                 pos = ready;
@@ -493,7 +501,19 @@ void AudioRecorder::start() {
     impl->mixThread = std::thread([this] {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-        try { impl->mix(); } catch (const std::exception& e) { logLine("audio stopped: %s", e.what()); }
+        // If it breaks down, start again with new encoders: a game's worth of clips without sound is worse than a short gap.
+        for (bool again = false;; again = true) {
+            try {
+                if (again) for (int t = kMix; t < kStreams; ++t) impl->encoders[t] = std::make_unique<AacEncoder>();
+                impl->mix();
+                return;
+            } catch (const std::exception& e) {
+                if (!again || nowMs() - stats.soundFailedAt > 60000) logLine("audio stopped, starting it again: %s", e.what());     // not a line a second
+            }
+            stats.soundFailedAt = nowMs();
+            for (int i = 0; i < 10 && !impl->stopping; ++i) Sleep(100);
+            if (impl->stopping) return;
+        }
     });
     impl->watchThread = std::thread([this] {
         winrt::init_apartment(winrt::apartment_type::multi_threaded);

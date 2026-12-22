@@ -8,7 +8,7 @@
 
 struct Settings {
     int clipSeconds = 30;                       // 10 to 120
-    std::wstring clipsFolder;                   // default: D:\Clips if there is a D: drive, otherwise Videos\Clips
+    std::wstring clipsFolder;                   // default: see defaultClips()
     std::wstring hotkey = L"Alt+F8";
     std::wstring mic;                           // device name; empty = Windows default
     std::wstring micFallback;                   // used if the first one disappears (Sonar closing, for example)
@@ -33,5 +33,9 @@ struct Settings {
     static std::filesystem::path path();
     static inline std::filesystem::path testPath;   // tests point this at a file of their own
 };
+
+// D:\Clips if D: is a fixed drive of 100 GB or more, otherwise Videos\Clips: a small D: is usually a recovery partition.
+// ClipsFolder in src/library/Store.cs has the same rule.
+std::wstring defaultClips(uint64_t sizeOfD);
 
 bool listHas(const std::vector<std::wstring>& list, const std::wstring& name);   // ignores upper/lower case

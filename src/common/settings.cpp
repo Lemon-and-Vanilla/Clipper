@@ -14,8 +14,13 @@ bool listHas(const std::vector<std::wstring>& list, const std::wstring& name) {
 
 fs::path Settings::path() { return testPath.empty() ? dataFolder() / L"settings.ini" : testPath; }
 
-static std::wstring defaultClips() {
-    if (GetDriveTypeW(L"D:\\") == DRIVE_FIXED) return L"D:\\Clips";
+static uint64_t sizeOfD() {
+    ULARGE_INTEGER total{};
+    return GetDriveTypeW(L"D:\\") == DRIVE_FIXED && GetDiskFreeSpaceExW(L"D:\\", nullptr, &total, nullptr) ? total.QuadPart : 0;
+}
+
+std::wstring defaultClips(uint64_t sizeOfD) {
+    if (sizeOfD >= 100ull << 30) return L"D:\\Clips";
     wchar_t* videos = nullptr;
     std::wstring result = L"C:\\Clips";
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &videos))) result = std::wstring(videos) + L"\\Clips";
@@ -81,7 +86,7 @@ bool Settings::load() {
     flag("discord_ready", discordReady);
     text("send_hotkey", sendHotkey);
     others = std::move(v);
-    if (clipsFolder.empty()) clipsFolder = defaultClips();
+    if (clipsFolder.empty()) clipsFolder = defaultClips(sizeOfD());
     return true;
 }
 

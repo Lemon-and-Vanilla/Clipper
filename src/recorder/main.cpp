@@ -2,7 +2,7 @@
 //
 // They talk through plain text lines. In:  save [seconds] | status | quit        (end of input also means quit)
 // Out (tab separated):  ready w h | saved path seconds | save-failed why | fallback | black |
-//                       mic ok|missing|fallback|silent | target-closed | status ... | error why
+//                       mic ok|missing|fallback|silent | sound ok|stopped | target-closed | status ... | error why
 #include "audio.h"
 #include "clip_writer.h"
 #include "video.h"
@@ -179,7 +179,7 @@ static int run(const Arguments& args) {
     settings.load();
     std::atomic<double> seconds = args.seconds > 0 ? args.seconds : settings.clipSeconds;
     const fs::path folder = args.folder.empty() ? settings.clipsFolder : args.folder;
-    removeUnfinished(folder);
+    std::thread([folder] { removeUnfinished(folder); }).detach();          // a sleeping or network drive must not hold up recording
 
     const double clockStart = nowMs();
     ReplayBuffer buffer((seconds.load() + 1) * 1000, size_t(1) << 30);          // never more than 1 GB, whatever the settings say
@@ -203,9 +203,11 @@ static int run(const Arguments& args) {
             } else if (line == "reload") {
                 // Settings changed. Use them now rather than restarting, which would throw away the replay.
                 Settings now;
-                now.load();
+                bool read = now.load();
+                for (int tries = 0; !read && tries < 20; ++tries) { Sleep(50); read = now.load(); }       // the library has it open for a moment
+                if (!read) { logLine("settings can't be read, keeping the old ones"); continue; }
                 if (args.seconds <= 0 && now.clipSeconds != seconds) { seconds = now.clipSeconds; buffer.setKeep((now.clipSeconds + 1) * 1000); }
-                if (args.folder.empty() && now.clipsFolder != settings.clipsFolder) { removeUnfinished(now.clipsFolder); saver.setFolder(now.clipsFolder); settings.clipsFolder = now.clipsFolder; }
+                if (args.folder.empty() && now.clipsFolder != settings.clipsFolder) { std::thread([to = fs::path(now.clipsFolder)] { removeUnfinished(to); }).detach(); saver.setFolder(now.clipsFolder); settings.clipsFolder = now.clipsFolder; }
                 if (audio) audio->update(now);
                 logLine("settings reloaded");
             } else if (line == "status") {
@@ -224,7 +226,7 @@ static int run(const Arguments& args) {
 
     double blackSince = 0, closedAt = 0, lastNote = nowMs();
     std::string toldMic = "ok";
-    bool toldBlack = false, toldNoPicture = false;
+    bool toldBlack = false, toldNoPicture = false, toldNoSound = false;
     int code = 0;
     while (!quit) {
         Sleep(100);
@@ -252,6 +254,12 @@ static int run(const Arguments& args) {
             // restarts a recorder that has ended, and this one would keep answering "status", so end it regardless.
             std::thread([] { Sleep(10000); TerminateProcess(GetCurrentProcess(), 4); }).detach();
             break;
+        }
+
+        if (audio) {
+            const double failed = audio->stats.soundFailedAt;
+            const bool noSound = failed > 0 && now - failed < 5000;        // it tries again every second, so this means it has been fine for a while
+            if (noSound != toldNoSound) { say(noSound ? "sound\tstopped" : "sound\tok"); toldNoSound = noSound; }
         }
 
         if (audio && now - clockStart > 5000) {

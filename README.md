@@ -36,7 +36,8 @@ Build output goes to `C:\Dev\build`, outside the repo.
 | `tests\LibraryUi.cs` (built as `libraryui.exe`) | The whole library window, on copies of clips, without touching the mouse or sound. Make the clips first with `tests/ui_clips.sh <recorded clip> <any video>`, then run `python tests/discord.py --window C:\Dev\build\test-ui C:\Dev\build\shots`. Put `settings.ini.saved` back afterwards. |
 | `python tests/sync.py 40` | Sound and picture stay together for 40 minutes |
 | `python tests/launcher.py` | A browser that launched the game keeps its own sound track |
-| `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, and settings changed while recording |
+| `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, sound that breaks down and comes back, and settings changed while recording |
+| `python tests/first_run.py` | The first start says hello once |
 | `python tests/discord.py` | Sending clips to a channel, against a stand-in for Discord on this PC |
 | `python tests/fps_cost.py` | FPS lost to recording |
 | `python tests/ending.py` | A game closes and another opens inside the minute: the menu still saves the first game's ending. Quit the owner's tray app first only if you want to see the menu; this runs its own test copy |

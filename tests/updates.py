@@ -130,6 +130,13 @@ try:
     subprocess.run([FOLDER + r"\agent.exe", "--quit"], env=env, timeout=40)
     subprocess.Popen([FOLDER + r"\agent.exe"], env=env)            # a fresh start checks after 3 s in tests
     ok("the tray app sees it", bool(until(lambda: f"version {VERSION} is available" in log(), 20)), log()[-300:])
+    subprocess.run([FOLDER + r"\agent.exe", "--quit"], env=env, timeout=40)
+    os.remove(FOLDER + r"\agent.log"); subprocess.Popen([FOLDER + r"\agent.exe", "--monitor", "0"], env=env)     # a monitor picked by hand
+    ready = until(lambda: "ready\t" in log() and "is available" in log(), 20)      # the log starts afresh with each start
+    subprocess.run([FOLDER + r"\agent.exe", "--update-now"], env=env)
+    ok("no update while a monitor picked by hand is recorded", bool(ready) and bool(until(lambda: "Update after recording" in log(), 10)) and "Downloading" not in log() and open(FOLDER + r"\version.txt").read().strip() == "0.0.1")
+    subprocess.run([FOLDER + r"\agent.exe", "--quit"], env=env, timeout=40)
+    os.remove(FOLDER + r"\agent.log"); subprocess.Popen([FOLDER + r"\agent.exe"], env=env); until(lambda: "is available" in log() and "ready\t" not in log(), 20)
     old = ours("agent")
     subprocess.run([FOLDER + r"\agent.exe", "--update-now"], env=env)
     started = time.time()

@@ -2,7 +2,7 @@
 still, and settings changed while recording. Uses a plain test window, not a game. Usage: python window_cases.py"""
 import os, re, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(__file__))
-from live import Recorder, window_of, GAME, APP
+from live import Recorder, window_of, probe, check, GAME, APP
 
 WINDOW = r'''
 Add-Type -AssemblyName System.Windows.Forms
@@ -51,6 +51,23 @@ os.environ["CLIPPER_TEST_FIRST_SOFTWARE"] = "1"
 lines, alive = run("plain", 8)
 del os.environ["CLIPPER_TEST_FIRST_SOFTWARE"]
 ok("a first chip without an encoder falls back to another", alive and any(l[0] == "ready" for l in lines) and not any(l[0] == "error" for l in lines), str(lines[:3]))
+
+# The sound breaks down for 4 s: the tray app is told, it comes back by itself, and clips after that are complete.
+os.environ["CLIPPER_TEST_SOUND_FAILS"] = "4"
+game = subprocess.Popen([GAME, "--mode", "windowed", "--load", "100", "--cap", "60", "--seconds", "60"], stdout=subprocess.DEVNULL)
+try:
+    r = Recorder("--window", window_of(game.pid), "--process", game.pid, "--name", "sound", "--folder", CLIPS, "--seconds", 10)
+    del os.environ["CLIPPER_TEST_SOUND_FAILS"]
+    i, _ = r.wait(["sound"], 10); ok("lost sound is reported", i is not None and r.lines[i][1] == ["sound", "stopped"])
+    n = len(r.lines); r.send("save"); _, e = r.wait(["saved", "save-failed"], 15, n)
+    ok("a clip can still be saved without it", bool(e) and e[0] == "saved" and not probe(e[1])[3], str(e))
+    j, _ = r.wait(["sound"], 15, n); ok("and it comes back by itself", j is not None and r.lines[j][1] == ["sound", "ok"])
+    n = len(r.lines); r.send("save"); _, e = r.wait(["saved", "save-failed"], 15, n)
+    ok("a clip across the gap is saved and plays", bool(e) and e[0] == "saved" and not probe(e[1])[3], str(e))
+    time.sleep(8); n = len(r.lines); r.send("save"); _, e = r.wait(["saved", "save-failed"], 15, n)
+    ok("clips after that have complete sound", bool(e) and e[0] == "saved" and check(e[1], 10), str(e))
+    r.quit()
+finally: game.kill()
 
 ini = APP + r"\settings.ini"; kept = open(ini, encoding="utf-8").read() if os.path.exists(ini) else None
 game = subprocess.Popen([GAME, "--mode", "windowed", "--load", "300", "--cap", "60", "--seconds", "60"], stdout=subprocess.DEVNULL)

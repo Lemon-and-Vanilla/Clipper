@@ -57,7 +57,7 @@ struct App {
     double startedAt = 0, lastStatus = 0, restartAt = 0, held = 0;
     int failures = 0;
     std::string lastError;
-    bool onMonitorFallback = false, blocked = false, micMissing = false, micFallback = false, micSilent = false, savedElsewhere = false;
+    bool onMonitorFallback = false, blocked = false, micMissing = false, micFallback = false, micSilent = false, savedElsewhere = false, soundStopped = false;
     bool noPicture = false;                            // the recorder runs, but nothing to see has arrived yet
 
     std::wstring offered;                              // the clip that the send hotkey would send
@@ -182,8 +182,9 @@ State state() {
         if (app.blocked) return {Light::Bad, L"Picture blocked", detail, L"This app doesn't allow its picture to be recorded. Try borderless or windowed mode in the game's settings."};
         std::wstring problem;
         if (!app.hotkeyOk) problem = hotkeyLabel() + L" is used by another app, so the save key does nothing. Pick a different hotkey in Settings.";
+        else if (app.soundStopped) problem = L"The sound stopped being recorded. Clipper keeps trying to get it back; until then, clips have no sound.";
         else if (app.onMonitorFallback) problem = L"This game blocks window recording, so the whole monitor is recorded instead.";
-        else if (app.micMissing) problem = L"No microphone was found. Everything else is being recorded.";
+        else if (app.micMissing) problem = L"No microphone is working. Check that one is plugged in, and that Windows lets desktop apps use it (Settings > Privacy & security > Microphone). Everything else is being recorded.";
         else if (app.micFallback) problem = L"Your chosen mic isn't available, so another one is used.";
         else if (app.micSilent) problem = L"Your microphone has been silent for a while. Check that it isn't muted.";
         else if (app.savedElsewhere) problem = L"Your clips folder couldn't be used. Clips are going to Videos\\Clips.";
@@ -306,17 +307,24 @@ void runLibraryLater(std::wstring arguments, std::string failed, DWORD limitMs) 
 
 // A game is open (even while its recorder restarts), or its last minute is still held: no update now.
 bool playing() { return app.target.kind == Target::Game; }
+// An update would throw away what is held, also of a monitor or window picked by hand.
+bool recording() { return app.target.kind != Target::None; }
 
 void startUpdate() {
-    if (app.update.empty() || app.downloading || !app.updateFile.empty()) return;
-    if (playing()) { notify(Light::Idle, L"Update after playing", L"Clipper won't update while a game is being recorded. Try again when you're done."); return; }
+    if (app.update.empty() || app.downloading) return;
+    if (recording()) {                                 // also when it's downloaded and only waiting for this
+        notify(Light::Idle, L"Update after recording", playing() ? L"Clipper won't update while a game is being recorded. Try again when you're done."
+                                                                 : L"Clipper won't update while it's recording. Choose Games in its menu to stop, then update.");
+        return;
+    }
+    if (!app.updateFile.empty()) return;               // tick() is about to install it
     app.downloading = true;
     notify(Light::Idle, L"Downloading Clipper " + app.update, L"It restarts by itself when it's ready.", {}, 2500);
     runLibraryLater(L"--download-update", "download-failed", 15 * 60000);
 }
 
 // The downloaded setup quits this copy, replaces this folder's programs and starts the new tray app.
-// Called while no game is open and nothing is being sent. If the setup never gets going, this copy just keeps running.
+// Called while nothing is recorded and nothing is being sent. If the setup never gets going, this copy just keeps running.
 void installUpdate() {
     const std::wstring file = app.updateFile;
     app.updateFile.clear();
@@ -381,7 +389,7 @@ void startRecorder() {
     std::wstring args = L"--name " + quoted(t.name);
     if (t.kind == Target::Monitor) args += L" --monitor " + std::to_wstring(t.monitor);
     else args += L" --window " + std::to_wstring(reinterpret_cast<uintptr_t>(t.window)) + L" --process " + std::to_wstring(t.process);
-    app.onMonitorFallback = app.blocked = app.micMissing = app.micFallback = app.micSilent = app.savedElsewhere = false;
+    app.onMonitorFallback = app.blocked = app.micMissing = app.micFallback = app.micSilent = app.savedElsewhere = app.soundStopped = false;
     app.startedAt = app.lastStatus = nowMs();
     app.restartAt = 0;
     app.held = 0;
@@ -462,7 +470,7 @@ void handle(const Event& e) {
         if (kind == "check-failed") logLine("update check failed: %s", part.size() > 1 ? part[1].c_str() : "");
     } else if (kind == "downloaded" && part.size() > 1) {
         app.downloading = false;
-        app.updateFile = wide(part[1]);                // installed by tick() once no game is recorded
+        app.updateFile = wide(part[1]);                // installed by tick() once nothing is recorded
     } else if (kind == "download-failed") {
         app.downloading = false;
         notify(Light::Bad, L"Update not downloaded", wide(part.size() > 1 ? part[1] : "unknown problem") + L" Clipper keeps running as it is.");
@@ -505,6 +513,10 @@ void handle(const Event& e) {
         notify(Light::Bad, L"Picture blocked", L"Windows only shows this app as black. Try borderless or windowed mode.");
     } else if (kind == "picture" && part.size() > 1) {
         app.noPicture = part[1] == "none";
+    } else if (kind == "sound" && part.size() > 1) {
+        app.soundStopped = part[1] == "stopped";
+        if (app.soundStopped) notify(Light::Warning, L"No sound in clips", L"The sound stopped being recorded. Clipper keeps trying to get it back.");
+        else notify(Light::Good, L"Sound is back", L"New clips have sound again.");
     } else if (kind == "mic" && part.size() > 1) {
         app.micMissing = part[1] == "missing";
         app.micFallback = part[1] == "fallback";
@@ -629,7 +641,7 @@ void tick() {
         app.nextCheck = nowMs() + 24 * 3600 * 1000.0;
         runLibraryLater(L"--check-update", "check-failed", 2 * 60000);
     }
-    if (!app.updateFile.empty() && !playing() && app.jobs == 0) installUpdate();
+    if (!app.updateFile.empty() && !recording() && app.jobs == 0) installUpdate();
     if (!app.update.empty() && !app.updateTold && !playing() && app.updateFile.empty() && !app.downloading) {
         app.updateTold = true;                                         // a check that landed mid-game is announced after it, not never
         notify(Light::Idle, L"Clipper " + app.update + L" is ready", L"Click here or open the tray menu to update. It takes a few seconds.", [] { startUpdate(); });
@@ -749,7 +761,7 @@ FlyoutContent menu() {
     if (!app.update.empty()) {
         add({Row::Overline, Icon::None, L"NEW VERSION"});
         add(row(Row::Choice, Icon::None, app.downloading || !app.updateFile.empty() ? L"Updating…" : L"Update to " + app.update,
-                playing() ? L"after playing" : L"", false, [] { startUpdate(); }, false));
+                recording() ? L"after recording" : L"", false, [] { startUpdate(); }, false));
     }
     add(row(Row::Tool, Icon::Film, L"Library", L"", false, [] { openLibrary(); }, false));
     add(row(Row::Tool, Icon::Folder, L"Folder", L"", false, [] { openClips(); }, false));
@@ -889,6 +901,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     app.taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     app.window = CreateWindowExW(WS_EX_TOOLWINDOW, className.c_str(), APP_NAME, WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, nullptr);
 
+    std::error_code noFile;
+    const bool firstRun = !fs::exists(Settings::path(), noFile) && !noFile;
     loadSettings(true);
     const bool testUpdates = GetEnvironmentVariableW(L"CLIPPER_TEST_UPDATES", nullptr, 0) > 0;
     app.updatesOn = testUpdates || !fs::exists(programFolder() / L"portable");
@@ -897,6 +911,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     app.installedAt = nowMs();
     logLine("%zu installed games found", app.installed.size());
     updateTray(true);
+    if (firstRun) notify(Light::Idle, L"Clipper is running", L"It records by itself when a game opens. " + (app.hotkeyOk ? L"Press " + hotkeyLabel() + L" to save the last " + std::to_wstring(app.settings.clipSeconds) + L" seconds."
+        : hotkeyLabel() + L" is used by another app, so pick another save key in Settings.") + L"\nIts icon is by the clock, maybe behind the ^ arrow. Click here for settings.", [] { openLibrary(L"--settings"); }, 15000);
     if (const wchar_t* at = wcsstr(arguments, L"--monitor ")) { app.manual = {Target::Monitor, nullptr, 0, _wtoi(at + 10), L"Desktop", L""}; setTarget(app.manual); }
     SetTimer(app.window, kTick, 2000, nullptr);
     const HWINEVENTHOOK hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,

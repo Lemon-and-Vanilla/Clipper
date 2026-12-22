@@ -15,6 +15,7 @@ struct AudioStats {
     std::atomic<float> micPeak{0};
     std::atomic<double> micLastSound{0};                 // last time the mic was above digital silence
     std::atomic<int> apps{0}, resyncs{0}, glitches{0};
+    std::atomic<double> soundFailedAt{0};                // last time mixing broke down (it starts again by itself); 0 = never
 };
 
 class AudioRecorder {
