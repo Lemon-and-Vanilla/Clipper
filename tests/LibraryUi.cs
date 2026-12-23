@@ -207,11 +207,11 @@ public partial class LibraryWindow {
         Ok("moving stays inside the picture", boxX == 0 && boxY == 100 && boxW == kept);
         drag("left", 5000, 0);
         Ok("a side can't pass the other side", boxW == Crop.Smallest);
-        DrawBox(info.Width - 10, info.Height - 10, info.Width - 1000, info.Height - 1000);
-        Ok("drawing a new box, from any corner", boxX == info.Width - 1000 && boxY == info.Height - 1000 && boxW == 990, boxX + "," + boxY + " " + boxW + "x" + boxH);
+        DrawBox(info.Width - 10, info.Height - 10, info.Width - 700, info.Height - 700);
+        Ok("drawing a new box, from any corner", boxX == info.Width - 700 && boxY == info.Height - 700 && boxW == 690 && boxH == 690, boxX + "," + boxY + " " + boxW + "x" + boxH);
         DrawBox(30, 30, 0, 0);
         Ok("a tiny box drawn toward the picture's corner stays inside it", boxX == 0 && boxY == 0 && boxW == Crop.Smallest && boxH == Crop.Smallest, boxX + "," + boxY + " " + boxW + "x" + boxH);
-        DrawBox(info.Width - 10, info.Height - 10, info.Width - 1000, info.Height - 1000);
+        DrawBox(info.Width - 10, info.Height - 10, info.Width - 700, info.Height - 700);
         FitPicture();
         Ok("the corner handle sits on the box's corner", Math.Abs(Canvas.GetLeft(grips["bottom-right"]) + Grip / 2 - (pictureX + (boxX + boxW) * pictureScale)) < 1);
         int stills = stillsShown; SeekTo(position + 2);
@@ -296,7 +296,9 @@ public partial class LibraryWindow {
         Ok("and the next clip gets a new player", await Until(() => player != null && info != null && position > 0.2));
         Width = MinWidth; Height = MinHeight; await Task.Delay(300); await Picture("7-small");
         Width = Math.Min(1900, Room.Width - 20); Height = Math.Min(960, Room.Height - 20); ShowDrawer(false); await Task.Delay(300); await Picture("8-large"); await Task.Delay(1500); await Picture("8b-large-later");
-        Ok("the picture shows after quick switching", ScreenPicture("8c-large-screen"));
+        bool shows = ScreenPicture("8c-large-screen");
+        if (!shows) { await Task.Delay(500); shows = ScreenPicture("8c-large-screen"); }      // the test game's clip flashes all white for 0.1 s every 2 s
+        Ok("the picture shows after quick switching", shows);
         Width = Math.Min(1280, Room.Width - 20); Height = Math.Min(860, Room.Height - 20); ShowLibrary(); await Task.Delay(800); await Picture("9-library");
         Ok("player closed", player == null);
         if (Environment.GetEnvironmentVariable("CLIPPER_TEST_DISCORD") != null) await Channel();
