@@ -35,7 +35,7 @@ $src = "$PSScriptRoot\src\library"
 & $csc /nologo /target:winexe /platform:x64 /optimize /out:$bin\library.exe $refs "/win32manifest:$src\library.manifest" "/win32icon:$PSScriptRoot\design\icon\clipper.ico" `
     "/res:$build\generated\Lumen.xaml,Lumen.xaml" "/res:$src\Theme.xaml,Theme.xaml" "/res:$src\Window.xaml,Window.xaml" "$src\*.cs"
 if ($LASTEXITCODE) { throw 'Building the library failed.' }
-& $csc /nologo /out:$bin\librarytests.exe "/r:$net\System.Web.Extensions.dll" "$src\Media.cs" "$PSScriptRoot\tests\LibraryTests.cs"
+& $csc /nologo /out:$bin\librarytests.exe "/r:$net\System.Web.Extensions.dll" "$src\Media.cs" "$src\Mp4.cs" "$PSScriptRoot\tests\LibraryTests.cs"
 if ($LASTEXITCODE) { throw 'Building the library tests failed.' }
 & $csc /nologo /platform:x64 /out:$bin\libraryui.exe /main:LibraryUi $refs "/r:$net\System.Drawing.dll" "/win32manifest:$src\library.manifest" `
     "/res:$build\generated\Lumen.xaml,Lumen.xaml" "/res:$src\Theme.xaml,Theme.xaml" "/res:$src\Window.xaml,Window.xaml" "$src\*.cs" "$PSScriptRoot\tests\LibraryUi.cs"

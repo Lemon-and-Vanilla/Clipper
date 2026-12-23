@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include <shlobj.h>
+
 namespace fs = std::filesystem;
 
 std::wstring safeName(std::wstring name) {
@@ -15,17 +17,52 @@ std::wstring safeName(std::wstring name) {
     return name.empty() ? L"Clip" : name;
 }
 
-fs::path clipPath(const fs::path& root, const std::wstring& game) {
+fs::path clipPath(const fs::path& root, const std::wstring& game, const wchar_t* kind) {
     const std::wstring name = safeName(game);
     SYSTEMTIME t;
     GetLocalTime(&t);
     wchar_t stamp[64];
-    swprintf_s(stamp, L" %04d-%02d-%02d %02d-%02d-%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    swprintf_s(stamp, L"%s %04d-%02d-%02d %02d-%02d-%02d", kind, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     const fs::path folder = root / name;
     fs::path path = folder / (name + stamp + L".mp4");
-    for (int n = 2; fs::exists(path) || fs::exists(path.wstring() + L".partial"); ++n)
+    for (int n = 2; fs::exists(path) || fs::exists(path.wstring() + L".partial") || fs::exists(path.wstring() + L".recording"); ++n)
         path = folder / (name + stamp + L" (" + std::to_wstring(n) + L").mp4");
     return path;
+}
+
+fs::path fallbackClips() {
+    wchar_t* videos = nullptr;
+    SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &videos);
+    const fs::path to = videos ? fs::path(videos) / L"Clips" : fs::path();
+    CoTaskMemFree(videos);
+    return to;
+}
+
+AVStream* addStream(AVFormatContext* mux, int stream, const StreamFormat& format) {
+    AVStream* out = avformat_new_stream(mux, nullptr);
+    checkAv(avcodec_parameters_copy(out->codecpar, format.params.get()), "stream");
+    out->codecpar->codec_tag = 0;
+    out->time_base = format.timeBase;
+    if (stream == kVideo) out->avg_frame_rate = {60, 1};
+    if (stream <= kMix) out->disposition = AV_DISPOSITION_DEFAULT;
+    av_dict_set(&out->metadata, "handler_name", streamTitle(stream), 0);
+    return out;
+}
+
+void stampPacket(AVPacket* packet, const Stored& stored, double start, AVRational tb, const AVStream* to) {
+    checkAv(av_packet_ref(packet, stored.packet.get()), "packet");
+    // Video is stamped on the frame grid; audio by its exact sample position relative to the first video frame.
+    packet->pts = packet->dts = llround((stored.time - start) / 1000.0 * tb.den / tb.num);
+    packet->stream_index = to->index;
+    av_packet_rescale_ts(packet, tb, to->time_base);
+}
+
+void settle(const fs::path& unfinished, const fs::path& path) {
+    // Make sure the data is really on disk before the final name appears.
+    winrt::file_handle file{CreateFileW(unfinished.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr)};
+    if (file) FlushFileBuffers(file.get());
+    file.close();
+    fs::rename(unfinished, path);
 }
 
 static void writeFile(const Snapshot& clip, const fs::path& path, const std::string& game, bool reserveIndex) {
@@ -41,13 +78,7 @@ static void writeFile(const Snapshot& clip, const fs::path& path, const std::str
     size_t samples = 0;
     for (int i = 0; i < kStreams; ++i) {
         if (!clip.formats[i].params || (i != kVideo && clip.packets[i].empty())) continue;
-        out[i] = avformat_new_stream(mux, nullptr);
-        checkAv(avcodec_parameters_copy(out[i]->codecpar, clip.formats[i].params.get()), "stream");
-        out[i]->codecpar->codec_tag = 0;
-        out[i]->time_base = clip.formats[i].timeBase;
-        if (i == kVideo) out[i]->avg_frame_rate = {60, 1};
-        if (i <= kMix) out[i]->disposition = AV_DISPOSITION_DEFAULT;
-        av_dict_set(&out[i]->metadata, "handler_name", streamTitle(i), 0);
+        out[i] = addStream(mux, i, clip.formats[i]);
         samples += clip.packets[i].size();
     }
     av_dict_set(&mux->metadata, "title", game.c_str(), 0);
@@ -72,12 +103,7 @@ static void writeFile(const Snapshot& clip, const fs::path& path, const std::str
                 (pick < 0 || clip.packets[i][next[i]].time < clip.packets[pick][next[pick]].time)) pick = i;
         if (pick < 0) break;
         const Stored& stored = clip.packets[pick][next[pick]++];
-        checkAv(av_packet_ref(packet.get(), stored.packet.get()), "packet");
-        // Video is stamped on the frame grid; audio by its exact sample position relative to the first video frame.
-        const AVRational tb = clip.formats[pick].timeBase;
-        packet->pts = packet->dts = llround((stored.time - clip.start) / 1000.0 * tb.den / tb.num);
-        packet->stream_index = out[pick]->index;
-        av_packet_rescale_ts(packet.get(), tb, out[pick]->time_base);
+        stampPacket(packet.get(), stored, clip.start, clip.formats[pick].timeBase, out[pick]);
         checkAv(av_interleaved_write_frame(mux, packet.get()), "writing the clip");
     }
     checkAv(av_write_trailer(mux), "finishing the clip");
@@ -95,11 +121,7 @@ void writeClip(const Snapshot& clip, const fs::path& path, const std::string& ga
             logLine("clip write retry without reserved index: %s", e.what());
             writeFile(clip, partial, game, false);
         }
-        // Make sure the data is really on disk before the final name appears.
-        winrt::file_handle file{CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr)};
-        if (file) FlushFileBuffers(file.get());
-        file.close();
-        fs::rename(partial, path);
+        settle(partial, path);
     } catch (...) {
         std::error_code ignored;
         fs::remove(partial, ignored);

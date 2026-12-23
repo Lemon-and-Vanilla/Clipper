@@ -143,6 +143,19 @@ public partial class LibraryWindow {
         Ok("a stopped save's leftover is swept, a running one isn't", !File.Exists(leftOld) && File.Exists(leftNew));
         File.Delete(leftNew);
 
+        // A long recording is marked, with hours in its length; one cut off by a crash is kept; one still being written is left alone.
+        var longOne = new Clip { Name = "Roblox recording 2026-12-23 14-03-11", Game = "Roblox", Time = DateTime.Now };
+        Ok("a recording is marked and isn't seen as renamed", longOne.Recording && !longOne.Named && longOne.About.StartsWith("Recording · ") && !new Clip { Name = "Roblox 2026-12-23 14-03-11" }.Recording);
+        Ok("lengths over an hour show hours", Clock(3725) == "1:02:05" && Clock(3599) == "59:59" && Clock(65.4, true) == "1:05.4", Clock(3725));
+        string cut = Path.Combine(realFolder, "Roblox", "Roblox recording 2026-01-01 10-00-00.mp4"), busy = Path.Combine(realFolder, "Roblox", "Roblox recording 2026-01-01 11-00-00.mp4");
+        File.WriteAllBytes(cut + ".recording", new byte[20000]);
+        using (var writing = new FileStream(busy + ".recording", FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) {
+            writing.Write(new byte[20000], 0, 20000); writing.Flush();
+            ClipStore.SweepUnfinished(realFolder);
+            Ok("a recording cut off by a crash is kept, one being written is left", File.Exists(cut) && !File.Exists(cut + ".recording") && File.Exists(busy + ".recording") && !File.Exists(busy));
+        }
+        File.Delete(cut); File.Delete(busy + ".recording");
+
         Ok("versions compare number by number", Updates.Newer("1.10.0", "1.9.2") && Updates.Newer("v2", "1.9.9") && !Updates.Newer("1.0", "1.0.0") && !Updates.Newer("1.0.0", "1.0.1") && Updates.Newer("1.0.0.1", "1.0.0"));
         // A clip ffmpeg can't make a picture of is tried once, and leaves no half-made file behind.
         string junkFolder = Path.Combine(Path.GetTempPath(), "clipper-junk-" + Guid.NewGuid().ToString("N").Substring(0, 6));

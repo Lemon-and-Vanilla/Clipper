@@ -3,12 +3,14 @@
 #include "../src/common/process.h"
 #include "../src/recorder/clip_writer.h"
 #include "../src/recorder/pacer.h"
+#include "../src/recorder/recording.h"
 #include "../src/recorder/resampler.h"
 
 #include <fstream>
 #include <iterator>
 #include <random>
 #include <set>
+#include <psapi.h>
 
 static int g_failed = 0, g_passed = 0;
 #define CHECK(cond, ...) do { if (cond) ++g_passed; else { ++g_failed; printf("FAILED %s:%d  %s  ", __FILE__, __LINE__, #cond); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -160,6 +162,199 @@ static void testBuffer() {
     CHECK(oneKey.size() < (2 << 20), "one keyframe: %zu bytes", oneKey.size());
 }
 
+// Long recordings, from made-up packets: no graphics card or sound device needed.
+struct Recorded {
+    std::mutex lock;
+    std::vector<std::string> lines;
+    std::string wait(const std::string& start, size_t from = 0) {
+        for (int i = 0; i < 500; ++i, Sleep(10)) { std::lock_guard l(lock); for (size_t n = from; n < lines.size(); ++n) if (lines[n].rfind(start, 0) == 0) return lines[n]; }
+        return "";
+    }
+};
+static StreamFormat fakeFormat(bool video, int width) {
+    AVCodecParameters* p = avcodec_parameters_alloc();
+    p->codec_type = video ? AVMEDIA_TYPE_VIDEO : AVMEDIA_TYPE_AUDIO;
+    p->codec_id = video ? AV_CODEC_ID_MPEG4 : AV_CODEC_ID_MP3;
+    if (video) { p->width = width; p->height = 720; } else { p->sample_rate = 48000; p->frame_size = 1152; av_channel_layout_default(&p->ch_layout, 2); }
+    return {Params(p, AvDelete{}), video ? AVRational{1, 60} : AVRational{1, 48000}};
+}
+struct Media { double seconds = -1; int64_t frames = 0, keys = 0; bool ordinary = false; };
+static Media readBack(const std::filesystem::path& path) {
+    Media m;
+    AVFormatContext* in = nullptr;
+    if (avformat_open_input(&in, utf8(path.wstring()).c_str(), nullptr, nullptr) < 0) return m;
+    m.seconds = double(in->streams[0]->duration) * av_q2d(in->streams[0]->time_base);
+    m.ordinary = in->streams[0]->nb_frames > 60;                             // the index covers the whole file, not just the first second
+    Packet p(av_packet_alloc());
+    while (av_read_frame(in, p.get()) >= 0) { if (p->stream_index == 0) { ++m.frames; m.keys += p->flags & AV_PKT_FLAG_KEY; } av_packet_unref(p.get()); }
+    avformat_close_input(&in);
+    return m;
+}
+static std::filesystem::path pathIn(const std::string& line) { const auto a = line.find('\t') + 1; return wide(line.substr(a, line.find('\t', a) - a)); }
+
+static void testRecording() {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / L"clipper-recording-test";
+    std::error_code e;
+    fs::remove_all(folder, e);
+    const uint64_t keepFree = LongRecording::keepFree;
+    const size_t mostQueued = LongRecording::mostQueued;
+    LongRecording::keepFree = 0;
+    auto feed = [](ReplayBuffer& b, double from, int frames, int size = 1000) {
+        for (int i = 0; i < frames; ++i) {
+            b.push(kVideo, from + i * 1000.0 / 60, fakePacket(size, i % 60 == 0));
+            b.push(kMix, from + i * 1000.0 / 60, fakePacket(100, true));
+        }
+    };
+    auto formats = [](ReplayBuffer& b) { b.setFormat(kMix, fakeFormat(false, 0)); b.setFormat(kVideo, fakeFormat(true, 1280)); };
+    {   // From the keyframe before the key press to the stop; the replay is left alone.
+        Recorded said; ReplayBuffer buffer(30000, 100 << 20); formats(buffer);
+        LongRecording rec(buffer, L"Test: game", [&](const std::string& s) { std::lock_guard l(said.lock); said.lines.push_back(s); });
+        const double t = nowMs() - 10000;
+        feed(buffer, t, 90);
+        rec.start(folder);
+        CHECK(!said.wait("recording\t").empty(), "a recording starts from what is already held");
+        CHECK(fs::exists(pathIn(said.wait("recording\t")).wstring() + L".recording"), "it has an unfinished name while it runs");
+        rec.start(folder);                                                   // a second start changes nothing
+        feed(buffer, t + 1500, 60 * 9);
+        feed(buffer, t + 10500, 60);                                         // past the stop below
+        rec.stop("stopped");
+        const auto line = said.wait("recorded\t");
+        CHECK(line.ends_with("\tstopped"), "%s", line.c_str());
+        const auto m = readBack(pathIn(line));
+        CHECK(m.seconds > 8.9 && m.seconds < 9.7 && m.ordinary, "%.2f s, %lld frames", m.seconds, m.frames);
+        CHECK(pathIn(line).filename().wstring().starts_with(L"Test  game recording 2"), "%ls", pathIn(line).c_str());
+        CHECK(buffer.seconds() > 10, "the replay still holds %.1f s", buffer.seconds());
+        const size_t before = said.lines.size();                             // and once more with the same one
+        rec.start(folder);
+        said.wait("recording\t", before);
+        rec.finish("closed", false);
+        CHECK(said.wait("recorded\t", before).ends_with("\tclosed"), "a second recording, ended by the game closing");
+        rec.start(folder);
+        CHECK(!said.wait("record-failed\t").empty(), "none starts once the game has closed");
+    }
+    {   // A new picture size needs a new file. So does waking from sleep. A clock that steps back loses a packet, not the recording.
+        Recorded said; ReplayBuffer buffer(30000, 100 << 20); formats(buffer);
+        LongRecording rec(buffer, L"Size", [&](const std::string& s) { std::lock_guard l(said.lock); said.lines.push_back(s); });
+        const double t = nowMs() - 3600000;
+        feed(buffer, t, 60);
+        rec.start(folder);
+        said.wait("recording\t");
+        feed(buffer, t + 1000, 120);
+        buffer.push(kMix, t + 100, fakePacket(100, true));
+        buffer.setFormat(kVideo, fakeFormat(true, 800));
+        feed(buffer, t + 3100, 120);
+        feed(buffer, t + 3000000, 120);
+        rec.finish("quit", false);
+        std::vector<Media> parts;
+        for (auto& l : said.lines) if (l.rfind("recorded\t", 0) == 0) parts.push_back(readBack(pathIn(l)));
+        CHECK(parts.size() == 3, "%zu files", parts.size());
+        if (parts.size() == 3) {
+            CHECK(std::abs(parts[0].seconds - 3) < 0.05, "before the change: %.2f s", parts[0].seconds);
+            CHECK(std::abs(parts[1].seconds - 2) < 0.05, "after it: %.2f s", parts[1].seconds);
+            CHECK(std::abs(parts[2].seconds - 2) < 0.05, "after the gap: %.2f s", parts[2].seconds);
+        }
+        CHECK(said.wait("recorded\t").ends_with("\tnext"), "the first file says that it goes on");
+    }
+    {   // Stop and start again at once: neither waits for the file being finished, and there are two files.
+        Recorded said; ReplayBuffer buffer(30000, 100 << 20); formats(buffer);
+        LongRecording rec(buffer, L"Again", [&](const std::string& s) { if (s.rfind("recorded", 0) == 0) Sleep(300); std::lock_guard l(said.lock); said.lines.push_back(s); });   // a slow finish
+        feed(buffer, nowMs() - 2000, 120);
+        rec.start(folder);
+        said.wait("recording\t");
+        rec.stop("stopped", false);
+        Sleep(100);
+        const double began = nowMs();
+        rec.start(folder);
+        CHECK(nowMs() - began < 50, "starting again waited %.0f ms", nowMs() - began);
+        CHECK(said.wait("recorded\t").ends_with("\tstopped"), "the first is finished");
+        CHECK(!said.wait("recording\t", 1).empty(), "the second starts by itself");
+        // Ended just as the picture changes size, when no file is open: it is still announced as saved.
+        buffer.setFormat(kVideo, fakeFormat(true, 800));
+        said.wait("recorded\t", 2);
+        size_t next; { std::lock_guard l(said.lock); next = said.lines.size(); }
+        rec.finish("closed", false);
+        CHECK(said.wait("recorded\t", next).ends_with("\tclosed"), "an end between two files is announced");
+    }
+    {   // The drive fills up; then it is too full to start at all; then a drive that can't keep up.
+        Recorded said; ReplayBuffer buffer(30000, 100 << 20); formats(buffer);
+        LongRecording rec(buffer, L"Full", [&](const std::string& s) { std::lock_guard l(said.lock); said.lines.push_back(s); });
+        const double t = nowMs() - 2000;
+        feed(buffer, t, 60);
+        rec.start(folder);
+        said.wait("recording\t");
+        feed(buffer, t + 1000, 60);
+        LongRecording::keepFree = UINT64_MAX;
+        const auto full = said.wait("recorded\t");
+        CHECK(full.ends_with("\tfull") && readBack(pathIn(full)).frames == 120, "%s", full.c_str());
+        rec.start(folder);
+        CHECK(said.wait("record-failed\t").find("free") != std::string::npos, "it won't start on a full drive");
+        LongRecording::keepFree = 0;
+        LongRecording::mostQueued = 5000;
+        const size_t before = said.lines.size();
+        rec.start(folder);
+        Sleep(100);
+        feed(buffer, nowMs(), 60, 4000);
+        CHECK(said.wait("rec", before).size() > 0, "a drive that is too slow ends it");
+        LongRecording::mostQueued = mostQueued;
+        rec.finish("quit", false);
+        said.lines.clear();
+    }
+    {   // Cut off by a crash: a copy of the unfinished file, chopped at any byte, still plays and gets its normal name back.
+        Recorded said; ReplayBuffer buffer(30000, 100 << 20); formats(buffer);
+        LongRecording rec(buffer, L"Crash", [&](const std::string& s) { std::lock_guard l(said.lock); said.lines.push_back(s); });
+        const double t = nowMs() - 10000;
+        feed(buffer, t, 60);
+        rec.start(folder);
+        said.wait("recording\t");
+        feed(buffer, t + 1000, 540);
+        const fs::path live = pathIn(said.wait("recording\t")).wstring() + L".recording";
+        for (int i = 0; i < 500 && fs::file_size(live, e) < 580000; ++i) Sleep(10);
+        rescueRecording(live);
+        CHECK(fs::exists(live), "one that is still being written is left alone");
+        const fs::path cut = folder / L"Crash" / L"Crash recording 2026-01-01 10-00-00.mp4.recording", kept = folder / L"Crash" / L"Crash recording 2026-01-01 10-00-00.mp4";
+        fs::copy_file(live, cut);
+        fs::resize_file(cut, fs::file_size(cut) - 12345);
+        { std::ofstream half(cut, std::ios::app | std::ios::binary); half.write("\x00\x10\x00\x00moov", 8); half << std::string(500, 'x'); }      // and it died while writing the index
+        rescueRecording(cut);
+        const auto m = readBack(kept);
+        CHECK(!fs::exists(cut) && m.seconds > 6 && m.frames > 360, "after a crash: %.2f s, %lld frames", m.seconds, m.frames);
+        { std::ofstream(cut) << "only a header"; }
+        rescueRecording(cut);
+        CHECK(!fs::exists(cut), "one with nothing in it is removed");
+    }
+    LongRecording::keepFree = keepFree;
+    fs::remove_all(folder, e);
+}
+
+// Not part of the quick run: a file of over 4 GB, which needs larger numbers inside. Usage: tests.exe --big <folder>
+static void testBig(const std::filesystem::path& folder) {
+    Recorded said; ReplayBuffer buffer(10000, 100 << 20);
+    buffer.setFormat(kMix, fakeFormat(false, 0)); buffer.setFormat(kVideo, fakeFormat(true, 1280));
+    LongRecording rec(buffer, L"Big", [&](const std::string& s) { std::lock_guard l(said.lock); said.lines.push_back(s); });
+    rec.start(folder);
+    Sleep(100);
+    const int frames = 60 * 60 * 60;                                         // an hour at 25 KB a frame: 5.4 GB
+    for (int i = 0; i < frames; ++i) {
+        buffer.push(kVideo, 1000 + i * 1000.0 / 60, fakePacket(25000, i % 60 == 0));
+        buffer.push(kMix, 1000 + i * 1000.0 / 60, fakePacket(400, true));
+        if (i % 600 != 0) continue;                                          // not further ahead of the disk than a real recording gets
+        const auto line = said.wait("recording\t");
+        std::error_code e;
+        while (double(std::filesystem::file_size(pathIn(line).wstring() + L".recording", e)) < i * 25000.0 - 200e6) Sleep(10);
+    }
+    PROCESS_MEMORY_COUNTERS memory{};
+    GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof memory);
+    const double began = nowMs();
+    rec.finish("quit", false);
+    const auto line = said.wait("recorded\t");
+    const auto path = pathIn(line);
+    CHECK(line.ends_with("\tquit"), "%s", line.c_str());
+    const auto m = readBack(path);
+    CHECK(std::abs(m.seconds - 3600) < 0.1 && m.frames == frames && m.keys == 3600, "%.1f s, %lld frames, %lld keyframes", m.seconds, m.frames, m.keys);
+    printf("%.2f GB, finished in %.0f ms, %.0f MB of memory\n", double(std::filesystem::file_size(path)) / 1e9, nowMs() - began, memory.WorkingSetSize / 1048576.0);
+}
+
 static void testNames() {
     CHECK(safeName(L"Tom Clancy's: R6 / Siege?") == L"Tom Clancy's  R6   Siege", "%ls", safeName(L"Tom Clancy's: R6 / Siege?").c_str());
     CHECK(safeName(L"...") == L"Clip", "dots only");
@@ -253,11 +448,14 @@ static void testOverlaps() {
     is("voice app started by a browser", {{31, kVoice}, {30, kOther}}, {31}, {{31, kVoice}});
 }
 
-int main() {
+int wmain(int argc, wchar_t** argv) {
+    av_log_set_level(AV_LOG_FATAL);
+    if (argc > 2 && std::wstring(argv[1]) == L"--big") { testBig(argv[2]); printf("%d passed, %d failed\n", g_passed, g_failed); return g_failed ? 1 : 0; }
     testPacer();
     testResampler();
     testPacketTimes();
     testBuffer();
+    testRecording();
     testNames();
     testGames();
     testSettingsEdit();

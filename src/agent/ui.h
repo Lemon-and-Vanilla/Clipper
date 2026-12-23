@@ -18,7 +18,7 @@ HICON trayIcon(Light light);                          // caller destroys it
 struct Notice { Light light = Light::Good; std::wstring title, text; int ms = 0; };       // ms 0 = the usual time
 void showNotice(const Notice& notice, HMONITOR monitor, std::function<void()> onClick = {});
 
-enum class Icon { None, Film, Folder, Monitor, Window, Settings, Power, Gamepad, Back, Check, Chevron, Warning };
+enum class Icon { None, Film, Folder, Monitor, Window, Settings, Power, Gamepad, Back, Check, Chevron, Warning, Record, Stop };
 
 // The menu, top to bottom. Rows of the same kind next to each other are drawn as one group:
 // Segment rows side by side in one track, Choice rows in one box, Tool rows across the bottom.

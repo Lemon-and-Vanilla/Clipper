@@ -23,6 +23,7 @@ struct Settings {
     std::vector<std::wstring> alwaysGames, neverGames;
     bool discordReady = false;                  // a Discord channel is set up (its link is in discord.key, which only the library reads)
     std::wstring sendHotkey = L"Alt+D";         // sends the clip that was just saved
+    std::wstring recordHotkey = L"Alt+F7";      // starts and stops a long recording
     std::map<std::string, std::wstring> others;  // settings only the library knows, kept as they are
 
     bool load();                                // false: the file is there but can't be read now (locked); nothing was changed

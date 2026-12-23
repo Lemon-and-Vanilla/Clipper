@@ -85,6 +85,7 @@ bool Settings::load() {
     list("never_games", neverGames);
     flag("discord_ready", discordReady);
     text("send_hotkey", sendHotkey);
+    text("record_hotkey", recordHotkey);
     others = std::move(v);
     if (clipsFolder.empty()) clipsFolder = defaultClips(sizeOfD());
     return true;
@@ -103,7 +104,7 @@ bool Settings::save() const {
             << "\nvolume_voice=" << volumeVoice << "\nvolume_other=" << volumeOther << "\nvoice_apps=" << utf8(join(voiceApps))
             << "\nignore_apps=" << utf8(join(ignoreApps)) << "\nalways_games=" << utf8(join(alwaysGames))
             << "\nnever_games=" << utf8(join(neverGames))
-            << "\ndiscord_ready=" << discordReady << "\nsend_hotkey=" << utf8(sendHotkey) << "\n";
+            << "\ndiscord_ready=" << discordReady << "\nsend_hotkey=" << utf8(sendHotkey) << "\nrecord_hotkey=" << utf8(recordHotkey) << "\n";
         for (auto& [key, value] : others) out << key << "=" << utf8(value) << "\n";
         out.flush();
         if (!out) return false;

@@ -17,6 +17,7 @@ Three programs:
 | `Clipper-Setup.exe` / `uninstall.exe` | `src/setup` | Installer, updater and uninstaller in one (C#). `package.ps1 -Release` makes the setup; the version is in `version.txt`. |
 
 - The agent talks to the recorder over stdin/stdout lines. Commands: `save [N]`,
+  `record start`, `record stop` (long recordings, `src/recorder/recording.h`),
   `status`, `reload`, `quit`. Events include `ready`, `status`, `saved`,
   `save-failed`, `error`, `target-closed`, `fallback`, `black`, `mic`, `picture`.
 - `settings.ini` is shared by all three. The agent rereads it every 2 s and sends
@@ -40,6 +41,8 @@ Three programs:
   in `tests/desk.py`, which refuse to type or click unless the target window
   belongs to a program under `C:\Dev\`. Simulated clicks once landed in the
   owner's own open web app.
+- **Not on the main screen while the owner uses the PC.** `recording.py recorder` and `quiet`, `live.py --mode side`
+  stay on the second monitor without focus. For the rest, ask first.
 - **Discord tests use a stand-in on this PC** (`tests/discord.py`). Never post to
   a real channel; only the owner does that.
 - **Install:** `package.ps1` builds, quits the running agent, and copies the new

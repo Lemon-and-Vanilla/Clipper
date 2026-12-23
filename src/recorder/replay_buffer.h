@@ -8,6 +8,7 @@
 
 #include <array>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <vector>
 
@@ -27,11 +28,20 @@ struct Stored {
     std::shared_ptr<AVPacket> packet;
 };
 
+using Formats = std::array<StreamFormat, kStreams>;
+
 struct Snapshot {
-    std::array<StreamFormat, kStreams> formats;
+    Formats formats;
     std::array<std::vector<Stored>, kStreams> packets;
     double start = 0, end = 0;
     bool empty() const { return packets[kVideo].empty(); }
+};
+
+// What a long recording is fed: every packet as it arrives, or (stream -1) new formats, which need a new file.
+struct Fed {
+    int stream = -1;
+    Stored data{};
+    std::shared_ptr<const Formats> formats;
 };
 
 class ReplayBuffer {
@@ -41,7 +51,10 @@ public:
     void setFormat(int stream, StreamFormat format) {
         std::lock_guard lock(mutex);
         formats[stream] = std::move(format);
-        if (stream == kVideo) dropAll();     // a clip can't span two video formats
+        if (stream == kVideo) {                // a clip can't span two video formats
+            dropAll();
+            if (feed) feed({-1, {}, std::make_shared<Formats>(formats)});
+        }
     }
 
     void push(int stream, double time, Packet packet) {
@@ -50,6 +63,7 @@ public:
         const bool key = packet->flags & AV_PKT_FLAG_KEY;
         streams[stream].push_back({time, std::shared_ptr<AVPacket>(packet.release(), AvDelete{})});
         newest[stream] = time;
+        if (feed) feed({stream, streams[stream].back(), nullptr});
         if (stream == kVideo && key) keys.push_back(time);
         trim();
     }
@@ -66,6 +80,18 @@ public:
             for (auto& p : streams[i]) if (p.time >= s.start - 0.01 && p.time < to) s.packets[i].push_back(p);
         s.end = s.packets[kVideo].empty() ? s.start : s.packets[kVideo].back().time + 1000.0 / 60;
         return s;
+    }
+
+    // Feeds `to` with everything from the last keyframe on, and from then on with each new packet; an empty one stops it.
+    // It is called with the buffer locked, on the video and sound threads, so it must only take the packet and return.
+    void follow(std::function<void(Fed)> to) {
+        std::lock_guard lock(mutex);
+        feed = std::move(to);
+        if (!feed) return;
+        feed({-1, {}, std::make_shared<Formats>(formats)});
+        if (keys.empty()) return;
+        for (int i = 0; i < kStreams; ++i)
+            for (auto& p : streams[i]) if (p.time >= keys.back() - 0.01) feed({i, p, nullptr});
     }
 
     double newestTime(int stream) { std::lock_guard lock(mutex); return newest[stream]; }
@@ -94,7 +120,8 @@ private:
     std::mutex mutex;
     double keep;
     size_t limit, bytes = 0;
-    std::array<StreamFormat, kStreams> formats;
+    Formats formats;
+    std::function<void(Fed)> feed;
     std::array<std::deque<Stored>, kStreams> streams;
     std::array<double, kStreams> newest{};
     std::deque<double> keys;

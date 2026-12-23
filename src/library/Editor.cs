@@ -211,8 +211,8 @@ public partial class LibraryWindow {
         var ruler = Find<Canvas>("Ruler");
         ruler.Children.Clear();
         if (info == null) return;
-        double step = new double[] { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600 }.FirstOrDefault(s => s / info.Duration * Wide >= 72);
-        if (step == 0) step = 1200;
+        double step = new double[] { 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200, 1800, 3600 }.FirstOrDefault(s => s / info.Duration * Wide >= 72);
+        if (step == 0) step = 7200;
         for (double t = 0; t <= info.Duration; t += step) {
             var tick = new Rectangle { Width = 1, Height = 6, Fill = Color("border-strong") };
             Canvas.SetLeft(tick, XOf(t)); Canvas.SetTop(tick, RulerHeight - 8);
@@ -254,7 +254,7 @@ public partial class LibraryWindow {
         icon.Fill = open.Favorite ? Color("on-accent") : null;
         icon.Stroke = Color(open.Favorite ? "on-accent" : "text-muted");
     }
-    void PaintName() { Find<TextBlock>("ClipName").Text = open.Named ? open.Name : open.Game + " · " + open.When; }
+    void PaintName() { Find<TextBlock>("ClipName").Text = open.Named ? open.Name : open.Game + " · " + open.About; }
 
     // One row per sound: its name and volume on the left, its waveform on the timeline.
     void BuildTracks() {

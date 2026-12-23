@@ -1,10 +1,12 @@
 // The recorder. The tray app starts it when a game starts and ends it when the game closes.
 //
-// They talk through plain text lines. In:  save [seconds] | status | quit        (end of input also means quit)
+// They talk through plain text lines. In:  save [seconds] | record start | record stop | reload | status | quit   (end of input also means quit)
 // Out (tab separated):  ready w h | saved path seconds | save-failed why | fallback | black |
-//                       mic ok|missing|fallback|silent | sound ok|stopped | target-closed | status ... | error why
+//                       mic ok|missing|fallback|silent | sound ok|stopped | target-closed | status ... | error why |
+//                       recording path | recorded path seconds reason | record-failed why        (see recording.h)
 #include "audio.h"
 #include "clip_writer.h"
+#include "recording.h"
 #include "video.h"
 
 #include <algorithm>
@@ -16,7 +18,6 @@
 
 #include <fcntl.h>
 #include <io.h>
-#include <shlobj.h>
 
 namespace fs = std::filesystem;
 
@@ -116,11 +117,8 @@ private:
         catch (const std::exception& e) {
             // The drive may be full, unplugged or read-only. Losing the clip is worse than saving it somewhere else.
             logLine("can't save to %ls: %s", dest.c_str(), e.what());
-            wchar_t* videos = nullptr;
-            SHGetKnownFolderPath(FOLDERID_Videos, 0, nullptr, &videos);
-            const fs::path other = fs::path(videos ? videos : L"") / L"Clips";
-            CoTaskMemFree(videos);
-            if (other == dest || !other.has_root_path()) throw;
+            const fs::path other = fallbackClips();
+            if (other == dest || other.empty()) throw;
             store(clip, other, "\telsewhere");
         }
     }
@@ -153,12 +151,14 @@ private:
 };
 
 // Leftovers from a crash or power cut in the middle of a save. Only our own unfinished files match.
+// A long recording is worth keeping as far as it got.
 static void removeUnfinished(const fs::path& folder) {
     std::error_code e;
     for (fs::directory_iterator games(folder, e), none; !e && games != none; games.increment(e)) {
         if (!games->is_directory(e)) continue;
         for (fs::directory_iterator files(games->path(), e), end; !e && files != end; files.increment(e)) {
             const auto name = files->path().wstring();
+            if (name.ends_with(L".mp4.recording")) rescueRecording(files->path());
             if (name.ends_with(L".mp4.partial") && fs::file_time_type::clock::now() - files->last_write_time(e) > std::chrono::minutes(10)) {
                 logLine("removing unfinished %ls", name.c_str());
                 fs::remove(files->path(), e);
@@ -179,7 +179,7 @@ static int run(const Arguments& args) {
     settings.load();
     std::atomic<double> seconds = args.seconds > 0 ? args.seconds : settings.clipSeconds;
     const fs::path folder = args.folder.empty() ? settings.clipsFolder : args.folder;
-    std::thread([folder] { removeUnfinished(folder); }).detach();          // a sleeping or network drive must not hold up recording
+    std::thread([folder] { removeUnfinished(folder); if (const auto other = fallbackClips(); !other.empty()) removeUnfinished(other); }).detach();          // a sleeping or network drive must not hold up recording
 
     const double clockStart = nowMs();
     ReplayBuffer buffer((seconds.load() + 1) * 1000, size_t(1) << 30);          // never more than 1 GB, whatever the settings say
@@ -191,6 +191,9 @@ static int run(const Arguments& args) {
         audio->start();
     }
     Saver saver(buffer, folder, args.name);
+    LongRecording recording(buffer, args.name, say);
+    std::mutex folderLock;                                                 // the clips folder can change while running
+    fs::path recordTo = folder;
     say("ready\t" + std::to_string(video.stats.width) + "\t" + std::to_string(video.stats.height));
 
     std::atomic<bool> quit{false};
@@ -200,6 +203,12 @@ static int run(const Arguments& args) {
             if (line.rfind("save", 0) == 0) {
                 const double asked = line.size() > 5 ? atof(line.c_str() + 5) : 0;
                 saver.request(nowMs(), asked > 0 ? std::min(asked, seconds.load()) : seconds.load());
+            } else if (line == "record start") {
+                fs::path to;
+                { std::lock_guard lock(folderLock); to = recordTo; }
+                recording.start(to);
+            } else if (line == "record stop") {
+                recording.stop("stopped");
             } else if (line == "reload") {
                 // Settings changed. Use them now rather than restarting, which would throw away the replay.
                 Settings now;
@@ -207,7 +216,7 @@ static int run(const Arguments& args) {
                 for (int tries = 0; !read && tries < 20; ++tries) { Sleep(50); read = now.load(); }       // the library has it open for a moment
                 if (!read) { logLine("settings can't be read, keeping the old ones"); continue; }
                 if (args.seconds <= 0 && now.clipSeconds != seconds) { seconds = now.clipSeconds; buffer.setKeep((now.clipSeconds + 1) * 1000); }
-                if (args.folder.empty() && now.clipsFolder != settings.clipsFolder) { std::thread([to = fs::path(now.clipsFolder)] { removeUnfinished(to); }).detach(); saver.setFolder(now.clipsFolder); settings.clipsFolder = now.clipsFolder; }
+                if (args.folder.empty() && now.clipsFolder != settings.clipsFolder) { std::thread([to = fs::path(now.clipsFolder)] { removeUnfinished(to); }).detach(); saver.setFolder(now.clipsFolder); { std::lock_guard lock(folderLock); recordTo = now.clipsFolder; } settings.clipsFolder = now.clipsFolder; }
                 if (audio) audio->update(now);
                 logLine("settings reloaded");
             } else if (line == "status") {
@@ -231,6 +240,7 @@ static int run(const Arguments& args) {
     while (!quit) {
         Sleep(100);
         const double now = nowMs();
+        if (recording.fellBehind.exchange(false)) say("record-failed\tthe drive stopped answering");
         if (closedAt == 0 && video.stats.targetGone) {
             // The game closed, maybe by crashing right after something great. Keep the buffer for a minute so the
             // hotkey still works.
@@ -238,6 +248,7 @@ static int run(const Arguments& args) {
             video.stop();
             if (audio) audio->stop();
             saver.live = false;
+            recording.finish(video.failed ? "interrupted" : "closed", false);
             if (video.failed) { say("error\t" + video.failure); code = 3; break; }
             say("target-closed");
         }
@@ -290,6 +301,7 @@ static int run(const Arguments& args) {
                     audio ? audio->stats.resyncs.load() : 0, audio ? audio->stats.glitches.load() : 0);
         }
     }
+    recording.finish(code ? "interrupted" : "quit", code == 0);
     return code;
 }
 

@@ -78,7 +78,7 @@ public class DrawerItem : DockPanel {
         frame.Children.Add(picture); frame.Children.Add(badge);
         Thumbs.Show(clip, this, 224, b => picture.Source = b, () => { length.Text = LibraryWindow.Clock(clip.Length); badge.Visibility = Visibility.Visible; });
         var name = LibraryWindow.Text(clip.Named ? clip.Name : clip.Game, "label", "text"); name.TextTrimming = TextTrimming.CharacterEllipsis;
-        var when = LibraryWindow.Text(clip.When, "caption"); when.TextTrimming = TextTrimming.CharacterEllipsis; when.Margin = new Thickness(0, 2, 0, 0);
+        var when = LibraryWindow.Text(clip.About, "caption"); when.TextTrimming = TextTrimming.CharacterEllipsis; when.Margin = new Thickness(0, 2, 0, 0);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(name);
         if (clip.Named) { var game = LibraryWindow.Text(clip.Game, "caption"); game.TextTrimming = TextTrimming.CharacterEllipsis; game.Margin = new Thickness(0, 2, 0, 0); words.Children.Add(game); }

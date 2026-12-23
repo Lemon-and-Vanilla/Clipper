@@ -46,7 +46,7 @@ public static class Program {
                 if (args.Contains("--clips")) clipsEvent.Set();               // a clip was just saved: show the list
                 return 0;
             }
-            Task.Run(() => ClipStore.SweepUnfinished(new Settings().ClipsFolder));
+            Task.Run(() => { ClipStore.SweepUnfinished(new Settings().ClipsFolder); ClipStore.SweepUnfinished(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Clips")); });
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (s, e) => {
                 try { File.AppendAllText(Path.Combine(Data.Folder, "library.log"), DateTime.Now + " " + e.Exception + "\r\n"); } catch { }
@@ -277,7 +277,7 @@ public partial class LibraryWindow : Window {
     public static string Clock(double seconds, bool tenths = false) {
         if (seconds < 0) seconds = 0;
         int whole = (int)(tenths ? seconds : Math.Round(seconds));
-        string t = whole / 60 + ":" + (whole % 60).ToString("00");
+        string t = (whole >= 3600 ? whole / 3600 + ":" + (whole / 60 % 60).ToString("00") : (whole / 60).ToString()) + ":" + (whole % 60).ToString("00");
         return tenths ? t + "." + (int)((seconds - whole) * 10) : t;
     }
 
@@ -329,7 +329,7 @@ public class RowPanel : StackPanel {
         var frame = new WideFrame { Background = LibraryWindow.Color("surface-1"), ClipToBounds = true };
         frame.Children.Add(picture); frame.Children.Add(badge);
         var name = LibraryWindow.Text(clip.Named ? clip.Name : clip.Game, "label", "text"); name.TextTrimming = TextTrimming.CharacterEllipsis;
-        var about = LibraryWindow.Text((clip.Named ? clip.Game + " · " : "") + clip.When, "caption"); about.TextTrimming = TextTrimming.CharacterEllipsis; about.Margin = new Thickness(0, 2, 0, 0);
+        var about = LibraryWindow.Text((clip.Named ? clip.Game + " · " : "") + clip.About, "caption"); about.TextTrimming = TextTrimming.CharacterEllipsis; about.Margin = new Thickness(0, 2, 0, 0);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; words.Children.Add(name); words.Children.Add(about);
         var foot = new DockPanel { Margin = new Thickness(12, 8, 6, 10) };
         DockPanel.SetDock(starButton, Dock.Right);

@@ -26,6 +26,25 @@ static class LibraryTests {
         Check(Math.Abs(r.Duration - 5.5) < 0.04 && r.Tracks.Count == 5 && r.Width == info.Width && r.HasMix, "fast: " + r.Duration + " s, " + r.Tracks.Count + " tracks, in " + watch.ElapsedMilliseconds + " ms");
         Check(Frame(clip, 3.008) == Frame(o, 1.008), "fast: same picture, no quality loss");
 
+        // The keyframes from the file's index are the ones ffprobe finds: in a clip, a copy that starts mid-way, and one with B-frames.
+        o = at("bframes.mp4");
+        Media.Run("ffmpeg.exe", "-y -v error -i " + Media.Quote(clip) + " -map 0:v:0 -c:v h264_nvenc -bf 2 -g 45 -movflags +faststart -f mp4 " + Media.Quote(o));
+        foreach (var file in new[] { clip, at("fast copy's [1] 100%.mp4"), o }) {
+            var probed = Media.Run("ffprobe.exe", "-v error -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 " + Media.Quote(file)).Split('\n').Select(l => l.Trim().Split(','))
+                .Where(p => p.Length > 1 && p[1].StartsWith("K")).Select(p => double.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture)).OrderBy(t => t).ToList();
+            var indexed = Mp4.Keyframes(file);
+            Check(indexed != null && indexed.Count == probed.Count && indexed.Zip(probed, (a, b) => Math.Abs(a - b)).Max() < 0.001, "keyframes from the index of " + Path.GetFileName(file) + ": " + (indexed == null ? "none" : indexed.Count + " of " + probed.Count));
+        }
+        // Cut off by a crash: the index at its start covers the first second only, so it must not be believed.
+        Media.Run("ffmpeg.exe", "-y -v error -i " + Media.Quote(clip) + " -map 0 -c copy -movflags +hybrid_fragmented+frag_keyframe -f mp4 " + Media.Quote(at("hybrid.mp4")));
+        Check(Mp4.Keyframes(at("hybrid.mp4")) != null, "a finished recording has a full index");
+        Media.Run("ffmpeg.exe", "-y -v error -i " + Media.Quote(clip) + " -map 0 -c copy -movflags +frag_keyframe -f mp4 " + Media.Quote(at("cut.mp4")));
+        using (var f = new FileStream(at("cut.mp4"), FileMode.Open)) f.SetLength(f.Length * 3 / 4);
+        var cutInfo = Media.Read(at("cut.mp4"));
+        Check(Mp4.Keyframes(at("cut.mp4")) == null && cutInfo.Keyframes.Count > info.Keyframes.Count / 2, "a cut-off recording still finds its keyframes: " + cutInfo.Keyframes.Count);
+        File.WriteAllText(at("junk.mp4"), "this is not a video at all, only some words");
+        Check(Mp4.Keyframes(at("junk.mp4")) == null, "a file that isn't an MP4 has no index");
+
         // Exact: starts on the asked frame
         o = at("exact.mp4");
         Media.Export(clip, o, info, new Edit { Start = 2.4, End = 7.5, Exact = true }, false, 0, null, none);

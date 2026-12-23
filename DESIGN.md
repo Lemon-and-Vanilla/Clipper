@@ -18,7 +18,7 @@ When a feature conflicts with either goal, the feature loses.
 | Topic | Decision |
 |---|---|
 | Users | You and friends |
-| Capture mode | Instant replay only |
+| Capture mode | Instant replay, and recordings you start and stop yourself (added 23 December 2026) |
 | Targets | Auto-detected game, whole monitor, or a chosen window |
 | Clip length | 30 seconds by default, adjustable |
 | Quality | Native resolution, 60 fps |
@@ -37,7 +37,7 @@ When a feature conflicts with either goal, the feature loses.
 
 ### Not in version 1
 
-Manual or full-session recording, screenshots, region capture, automatic highlights, montage editing, share links, in-game overlay, webcam, direct VR headset capture, and HDR output.
+Automatic recording of whole sessions, screenshots, region capture, automatic highlights, montage editing, share links, in-game overlay, webcam, direct VR headset capture, and HDR output.
 
 ## 2. Your hardware, and what it means
 
@@ -229,6 +229,18 @@ Green depends on data actually arriving, not on the recorder merely being switch
 - **On failure:** a different sound, plus the reason.
 
 The default hotkey is `Alt+F8`, changeable in settings. If another app already uses it, you're told at startup.
+
+### Long recordings (added 23 December 2026)
+
+`Alt+F7`, or Start recording in the tray menu, starts one; the same stops it. It writes the video the replay already makes to the drive as you play, so the game pays almost nothing extra: 0.2% average FPS with the graphics card maxed out and 0.0% capped at 120 fps, on top of the replay's own cost, recording to the hard drive. Saving clips keeps working.
+
+- The file is complete after every second, so a crash loses the last moment only. The next start gives it its normal name.
+- It stops by itself, and says why, when the game closes, the drive is down to 10 GB, or the drive can't keep up.
+- It carries on in a new file when the picture changes size, the recorder restarts or the PC wakes from sleep.
+- While one runs, Clipper stays with that game even if another comes to the front.
+- The key is `Alt+F7` because another app on your PC already holds `Alt+F8`, `F9` and `F10`.
+
+The full reasoning is in `docs/superpowers/specs/2026-12-23-long-recordings-design.md`.
 
 ## 9. Library, editing and sharing
 

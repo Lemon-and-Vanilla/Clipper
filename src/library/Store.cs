@@ -79,6 +79,9 @@ public class Clip {
     public double Length { get { return Edits != null && Edits.End > Edits.Start ? Edits.End - Edits.Start : Seconds; } }
     // Our names repeat the game and date. Show just the date for those, and the name itself once it has been changed.
     public bool Named { get { return !System.Text.RegularExpressions.Regex.IsMatch(Name, @"\d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d+\))?$"); } }
+    // Made with Start recording, so usually long. The recorder puts it in the name; a renamed one is just a video with your name.
+    public bool Recording { get { return System.Text.RegularExpressions.Regex.IsMatch(Name, @" recording \d{4}-\d\d-\d\d \d\d-\d\d-\d\d( \(\d+\))?$"); } }
+    public string About { get { return (Recording ? "Recording · " : "") + When; } }
     public string Day {
         get {
             var day = Time.Date;
@@ -100,6 +103,13 @@ public static class ClipStore {
             if (!Directory.Exists(folder)) return;
             foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*.mp4.partial", SearchOption.AllDirectories))
                 if (DateTime.Now - f.LastWriteTime > TimeSpan.FromMinutes(10)) try { f.Delete(); } catch { }
+            // A long recording cut off by a crash or power cut is kept as far as it got. Windows refuses to rename one that is still being written.
+            foreach (var f in new DirectoryInfo(folder).EnumerateFiles("*.mp4.recording", SearchOption.AllDirectories).ToList()) {
+                if (f.Length < 16384) continue;                    // nothing in it yet; the recorder removes those
+                string to = f.FullName.Substring(0, f.FullName.Length - ".recording".Length), name = to;
+                for (int n = 2; File.Exists(name); n++) name = to.Substring(0, to.Length - 4) + " (" + n + ").mp4";
+                try { f.MoveTo(name); } catch { }
+            }
         } catch (Exception) { }
     }
 

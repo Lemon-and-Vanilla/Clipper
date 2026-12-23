@@ -73,6 +73,7 @@ public partial class LibraryWindow {
         var clips = Section(list, "CLIPS");
         Row(clips, "Clip length", "Longer clips use more memory: about 4 MB a second.", SliderRow("clip_seconds", 30, 10, 120, 5, v => v + " s"));
         Row(clips, "Hotkey", "Press it any time to save the last moments.", HotkeyButton("hotkey", "Alt+F8"));
+        Row(clips, "Recording hotkey", "Starts a longer recording, and stops it again. Uses about 4 to 14 GB an hour.", HotkeyButton("record_hotkey", "Alt+F7"));
         var folder = new Button { Style = StyleOf("secondary"), Content = "Change" };
         folder.Click += (s, e) => {
             using (var d = new System.Windows.Forms.FolderBrowserDialog { SelectedPath = Settings.ClipsFolder, Description = "Where should clips be saved?" })
@@ -172,6 +173,7 @@ public partial class LibraryWindow {
         Row(section, "Include voice chat", null, Toggle("discord_send_voice", true));
     }
 
+    static readonly Dictionary<string, string> Hotkeys = new Dictionary<string, string> { { "hotkey", "Alt+F8" }, { "send_hotkey", "Alt+D" }, { "record_hotkey", "Alt+F7" } };
     UIElement HotkeyButton(string setting, string otherwise) {
         var b = new Button { Style = StyleOf("secondary"), Content = Settings.Get(setting, otherwise), MinWidth = 120 };
         Action stop = () => { capturing = false; b.Content = Settings.Get(setting, otherwise); };
@@ -188,7 +190,7 @@ public partial class LibraryWindow {
             string full = ((mods & ModifierKeys.Control) != 0 ? "Ctrl+" : "") + ((mods & ModifierKeys.Alt) != 0 ? "Alt+" : "") + ((mods & ModifierKeys.Shift) != 0 ? "Shift+" : "") + name;
             // A bare letter or number would fire while typing or playing.
             if (mods == ModifierKeys.None && name.Length == 1) { b.Content = "Add Ctrl, Alt or Shift"; return; }
-            if (full == Settings.Get(setting == "hotkey" ? "send_hotkey" : "hotkey", setting == "hotkey" ? "Alt+D" : "Alt+F8")) { b.Content = "Already used"; return; }
+            if (Hotkeys.Any(h => h.Key != setting && full == Settings.Get(h.Key, h.Value))) { b.Content = "Already used"; return; }
             Settings.Set(setting, full);
             stop();
         };

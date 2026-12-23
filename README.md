@@ -8,6 +8,7 @@ An instant replay app for Windows 11. It keeps the last moments of your game in 
 2. Start `C:\Dev\Clipper\agent.exe`. An icon appears in the tray.
 3. Play a game. The icon's dot turns green while it records.
 4. Press `Alt+F8` to save the last 30 seconds.
+5. For a longer video, press `Alt+F7` to start recording and again to stop. The tray menu has a button for it too.
 
 Click the tray icon for the menu, clips and settings.
 
@@ -39,7 +40,8 @@ Build output goes to `C:\Dev\build`, outside the repo.
 | `python tests/window_cases.py` | A window that starts minimized, a resize followed by a still picture, sound that breaks down and comes back, and settings changed while recording |
 | `python tests/first_run.py` | The first start says hello once |
 | `python tests/discord.py` | Sending clips to a channel, against a stand-in for Discord on this PC |
-| `python tests/fps_cost.py` | FPS lost to recording |
+| `python tests/fps_cost.py` | FPS lost to the replay; with `--record <folder>`, what a long recording adds |
+| `python tests/recording.py recorder`, `quiet` or `tray` | Long recordings: start and stop, clips meanwhile, a new picture size, a crash, the game closing. Only `tray` takes over the main screen |
 | `python tests/ending.py` | A game closes and another opens inside the minute: the menu still saves the first game's ending. Quit the owner's tray app first only if you want to see the menu; this runs its own test copy |
 | `python tests/updates.py` | Installing, updating from a stand-in for GitHub, and uninstalling a test copy. Run `package.ps1 -Release` first (or set `CLIPPER_TEST_RELEASE` to a folder made with `-ReleaseFolder` and `-KeyFolder`, which skips the real key; one check, "signed with the key built into Clipper", then fails on purpose). |
 

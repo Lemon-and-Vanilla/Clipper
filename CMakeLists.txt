@@ -13,7 +13,7 @@ set(FFMPEG_DIR "" CACHE PATH "Unpacked FFmpeg LGPL shared build")
 add_library(common STATIC src/common/base.cpp src/common/process.cpp src/common/settings.cpp)
 target_link_libraries(common PUBLIC windowsapp ole32 shell32 user32)
 
-add_library(clips STATIC src/recorder/clip_writer.cpp)
+add_library(clips STATIC src/recorder/clip_writer.cpp src/recorder/recording.cpp)
 target_include_directories(clips SYSTEM PUBLIC "${FFMPEG_DIR}/include")
 target_link_directories(clips PUBLIC "${FFMPEG_DIR}/lib")
 target_link_libraries(clips PUBLIC common avcodec avformat avutil swresample)
@@ -27,4 +27,4 @@ target_include_directories(agent PRIVATE "${CMAKE_BINARY_DIR}/generated" "${CMAK
 target_link_libraries(agent PRIVATE common gdiplus gdi32 shcore winmm advapi32)
 
 add_executable(tests tests/tests.cpp src/agent/games.cpp)
-target_link_libraries(tests PRIVATE clips)
+target_link_libraries(tests PRIVATE clips psapi)

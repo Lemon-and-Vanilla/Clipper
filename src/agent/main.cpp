@@ -21,8 +21,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr UINT WM_TRAY = WM_APP + 1, WM_RECORDER = WM_APP + 2, WM_FRONT = WM_APP + 3, WM_SHOWMENU = WM_APP + 4, WM_UPDATENOW = WM_APP + 5, WM_SAVEENDING = WM_APP + 6;
-constexpr int kHotkey = 1, kSendHotkey = 2, kTick = 1, kOfferEnds = 2;
+constexpr UINT WM_TRAY = WM_APP + 1, WM_RECORDER = WM_APP + 2, WM_FRONT = WM_APP + 3, WM_SHOWMENU = WM_APP + 4, WM_UPDATENOW = WM_APP + 5, WM_SAVEENDING = WM_APP + 6, WM_RECORD = WM_APP + 7;
+constexpr int kHotkey = 1, kSendHotkey = 2, kRecordHotkey = 3, kTick = 1, kOfferEnds = 2, kClock = 3;
 constexpr int kOfferMs = 10000;
 
 struct Target {
@@ -71,7 +71,12 @@ struct App {
     bool hotkeyOk = false;
     Light shownLight = Light(-1);
     std::wstring shownTip, shownTitle;
-    std::vector<uint8_t> goodSound, badSound;
+    std::vector<uint8_t> goodSound, badSound, startSound, stopSound;
+
+    // A long recording. It is wanted until the owner stops it or it can't go on, also while the recorder restarts.
+    bool recordOn = false, recordHotkeyOk = false;
+    double recordSince = 0;                            // when its first file was opened; 0 = not yet
+    int recordId = 0;                                  // the recorder that was asked for it
 
     // New versions, from GitHub through library.exe. Off in a portable copy, which is updated by hand.
     bool updatesOn = false, checking = false, downloading = false, updateTold = false;
@@ -172,6 +177,13 @@ std::wstring hotkeyLabel() { return app.settings.hotkey; }
 
 struct State { Light light; std::wstring word, detail, problem; };
 
+std::wstring clock(double ms) {
+    const int s = int(ms / 1000);
+    wchar_t text[32];
+    if (s >= 3600) swprintf_s(text, L"%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60); else swprintf_s(text, L"%d:%02d", s / 60, s % 60);
+    return text;
+}
+
 State state() {
     const auto seconds = std::to_wstring(app.settings.clipSeconds);
     if (app.recorder && app.ready) {
@@ -203,7 +215,8 @@ void updateTray(bool add = false) {
     // The library reads this title to show the same status.
     const std::wstring title = std::to_wstring(int(now.light)) + L"\t" + now.word + L"\t" + now.detail + L"\t" + now.problem;
     if (title != app.shownTitle) { app.shownTitle = title; SetWindowTextW(app.window, title.c_str()); }
-    std::wstring tip = std::wstring(APP_NAME) + L": " + now.word + L"\n" + now.detail;
+    // Not in the title above, whose words the library and Taskbar Widgets rely on.
+    std::wstring tip = std::wstring(APP_NAME) + L": " + now.word + (app.recordOn ? L", and recording a video" : L"") + L"\n" + now.detail;
     if (tip.size() > 127) tip.resize(127);
     if (!add && now.light == app.shownLight && tip == app.shownTip) return;
     app.shownLight = now.light;
@@ -383,6 +396,18 @@ std::wstring quoted(std::wstring s) {
     return L"\"" + s + L"\"";
 }
 
+// The owner's own end to it, or the end of what was being recorded. The file is announced when it's finished.
+void endRecording() {
+    app.recordOn = false;
+    app.recordSince = 0;
+    KillTimer(app.window, kClock);
+}
+
+void askToRecord() {
+    app.recordId = app.recorder->id;
+    if (!app.recorder->send("record start")) logLine("the recorder is gone; the recording starts with the next one");
+}
+
 void startRecorder() {
     stopRecorder();
     const Target& t = app.target;
@@ -409,6 +434,8 @@ void startRecorder() {
 
 void setTarget(Target t) {
     if (t.same(app.target) && !app.closing && (app.recorder || app.restartAt > 0)) return;
+    // The same game in another window: the recording carries on in a new file. Anything else ends it.
+    if (app.recordOn && !(t.kind == Target::Game && app.target.kind == Target::Game && t.process == app.target.process)) endRecording();
     if (t.kind == Target::Game) keepEnding();
     app.target = std::move(t);
     app.failures = 0;
@@ -430,6 +457,73 @@ void save() {
     if (!app.recorder->send("save")) { play(app.badSound); notify(Light::Bad, L"Clip not saved", L"The recorder stopped. It is being restarted."); return; }
     app.saves.push_back(nowMs());
     play(app.goodSound);
+}
+
+void toggleRecording() {
+    logLine("record key");
+    if (app.recordOn) {
+        play(app.stopSound);
+        // With no file open (the recorder is restarting), what there was has been kept already.
+        if (!app.recorder || !app.ready || app.recordId != app.recorder->id || !app.recorder->send("record stop"))
+            notify(Light::Good, L"Recording stopped", L"What was recorded is in your library.", [] { openLibrary(L"--clips"); });
+        endRecording();
+        updateTray();
+        return;
+    }
+    if (!app.recorder || !app.ready || app.closing || app.noPicture) {
+        play(app.badSound);
+        const State s = state();
+        const bool none = app.target.kind == Target::None || app.closing;
+        notify(none ? Light::Idle : Light::Bad, L"Nothing to record",
+               none ? L"Open a game first, or click the tray icon and pick a monitor or window." : s.problem.empty() ? L"Clipper is still starting. Try again in a moment." : s.problem);
+        return;
+    }
+    app.recordOn = true;
+    app.recordSince = 0;
+    askToRecord();                                     // its sound and popup come once the file is really there
+}
+
+// "12 min", or seconds for a short one.
+std::wstring roughly(double seconds) {
+    const int s = int(seconds), m = int(seconds / 60 + 0.5);
+    if (s < 90) return std::to_wstring(s) + L" s";
+    return m < 60 ? std::to_wstring(m) + L" min" : std::to_wstring(m / 60) + L" h " + std::to_wstring(m % 60) + L" min";
+}
+
+void handleRecording(const std::string& kind, const std::vector<std::string>& part, int id) {
+    const bool mine = app.recordOn && id == app.recordId;
+    if (kind == "recording") {
+        if (!mine) return;
+        const bool first = app.recordSince == 0, elsewhere = part.size() > 2;
+        if (first) {
+            app.recordSince = nowMs();
+            SetTimer(app.window, kClock, 1000, nullptr);       // the time in the menu
+            play(app.startSound);
+        }
+        const std::wstring how = app.recordHotkeyOk ? L"Press " + app.settings.recordHotkey + L" to stop." : L"Stop it in Clipper's menu.";
+        notify(elsewhere ? Light::Warning : Light::Good, first ? L"Recording" : L"Still recording",
+               elsewhere ? L"Your clips folder couldn't be used, so it goes to Videos\\Clips. " + how : first ? app.target.name + L" · " + how : L"It carries on in a new file. The part before is saved.");
+    } else if (kind == "record-failed") {
+        if (!mine) return;
+        endRecording();
+        play(app.badSound);
+        notify(Light::Bad, L"Not recording", L"The recording can't go on: " + wide(part.size() > 1 ? part[1] : "unknown problem") + L".");
+    } else if (part.size() > 3) {
+        const std::wstring path = wide(part[1]);
+        const std::string& why = part[3];
+        if (why == "next" || (mine && (why == "quit" || why == "interrupted"))) return;      // it carries on; the next file says so
+        const std::wstring what = roughly(atof(part[2].c_str())) + L" · " + fs::path(path).parent_path().filename().wstring();
+        auto show = [path, elsewhere = part.size() > 4] { if (elsewhere) openClips(path); else openLibrary(L"--clips"); };
+        if (mine && why != "stopped") endRecording();   // "stopped" is the one before, when a new one was started right after it
+        if (why == "full" || why == "slow" || why.rfind("error", 0) == 0) {
+            play(app.badSound);
+            notify(Light::Bad, L"Recording stopped", (why == "full" ? L"The drive is almost full. " : why == "slow" ? L"The drive couldn't keep up. " : L"It couldn't be written: " + wide(why.substr(std::min<size_t>(6, why.size()))) + L". ") +
+                   L"What was recorded is kept: " + what, show);
+        } else {
+            if (why == "closed") play(app.stopSound);
+            notify(Light::Good, L"Recording saved", what + (why == "closed" ? L"\nIt stopped because the game or window closed." : L""), show, 4000);
+        }
+    }
 }
 
 void handle(const Event& e) {
@@ -478,7 +572,7 @@ void handle(const Event& e) {
         if (!app.saves.empty()) app.saves.pop_front();
         play(app.badSound);
         notify(Light::Bad, L"Clip not saved", wide(part.size() > 1 ? part[1] : "unknown problem"));
-    }
+    } else if (kind == "recording" || kind == "recorded" || kind == "record-failed") handleRecording(kind, part, e.id);
     if (!current) return;
 
     if (e.ended) {
@@ -489,13 +583,14 @@ void handle(const Event& e) {
         if (expected) { app.target = {}; app.failures = 0; }
         else if (app.target.kind != Target::None) {
             if (nowMs() - app.startedAt > 60000) app.failures = 0;
-            if (++app.failures == 1 && app.startedAt > 0 && nowMs() - app.startedAt > 10000) notify(Light::Warning, L"Recording restarted", L"Something interrupted it. The last moments before this are lost.");
+            if (++app.failures == 1 && app.startedAt > 0 && nowMs() - app.startedAt > 10000) notify(Light::Warning, L"Recording restarted", app.recordOn ? L"Something interrupted it. Your recording carries on in a new file; the part before is kept." : L"Something interrupted it. The last moments before this are lost.");
             if (app.failures == 4) notify(Light::Bad, L"Not recording", wide(app.lastError.empty() ? "Recording keeps failing." : app.lastError));
             app.restartAt = nowMs() + std::min(30000.0, 500 * std::pow(2, app.failures - 1));
         }
     } else if (kind == "ready") {
         app.ready = true;
         app.lastStatus = nowMs();
+        if (app.recordOn) askToRecord();               // this recorder took over from one that stopped
     } else if (kind == "status") {
         app.lastStatus = nowMs();
         for (auto& p : part) if (p.rfind("seconds=", 0) == 0) app.held = atof(p.c_str() + 8);
@@ -504,6 +599,7 @@ void handle(const Event& e) {
     else if (kind == "target-closed") {
         app.closing = true;
         app.closedAt = nowMs();
+        if (app.recordOn) endRecording();
         if (app.manual.kind == Target::Window) app.manual = {};
     } else if (kind == "fallback") {
         app.onMonitorFallback = true;
@@ -553,6 +649,7 @@ void look() {
     Target found{Target::Game, front, pid, 0, who.name, info.exe()};
     const bool busy = app.target.kind == Target::Game && !app.closing && IsWindow(app.target.window);
     if (busy && pid != app.target.process) {
+        if (app.recordOn) return;                      // a long recording stays with its game until it's stopped
         // A second game: switch once it has clearly taken over.
         if (app.rival != front) { app.rival = front; app.rivalSince = nowMs(); return; }
         if (nowMs() - app.rivalSince < 10000) return;
@@ -588,6 +685,13 @@ bool parseHotkey(const std::wstring& text, UINT& modifiers, UINT& key) {
     return key != 0;
 }
 
+void takeRecordHotkey() {
+    UnregisterHotKey(app.window, kRecordHotkey);
+    UINT modifiers, key;
+    app.recordHotkeyOk = parseHotkey(app.settings.recordHotkey, modifiers, key) && RegisterHotKey(app.window, kRecordHotkey, modifiers, key);
+    logLine("record hotkey %s %s", utf8(app.settings.recordHotkey).c_str(), app.recordHotkeyOk ? "ready" : "is taken");
+}
+
 void loadSettings(bool first) {
     std::error_code e;
     const auto time = fs::last_write_time(Settings::path(), e);
@@ -604,6 +708,10 @@ void loadSettings(bool first) {
         app.hotkeyOk = parseHotkey(app.settings.hotkey, modifiers, key) && RegisterHotKey(app.window, kHotkey, modifiers, key);
         logLine("hotkey %s %s", utf8(app.settings.hotkey).c_str(), app.hotkeyOk ? "ready" : "is taken");
         if (!app.hotkeyOk) notify(Light::Warning, app.settings.hotkey + L" is taken", L"Another app already uses this hotkey. Pick a different one in Settings.");
+    }
+    if (first || old.recordHotkey != app.settings.recordHotkey) {
+        takeRecordHotkey();
+        if (!app.recordHotkeyOk) notify(Light::Warning, app.settings.recordHotkey + L" is taken", L"Another app already uses the key for recording. Pick a different one in Settings, or record from the menu.");
     }
     if (first) return;
     logLine("settings changed");
@@ -623,6 +731,11 @@ void tick() {
         if (app.manual.kind == Target::Window) app.manual = {};
         app.target = {};
         app.failures = 0;
+        if (app.recordOn) { endRecording(); notify(Light::Good, L"Recording saved", L"It stopped because the game or window closed.", [] { openLibrary(L"--clips"); }); }
+    }
+    if (!app.recordHotkeyOk) {                         // the same for the recording key
+        UINT modifiers, key;
+        app.recordHotkeyOk = parseHotkey(app.settings.recordHotkey, modifiers, key) && RegisterHotKey(app.window, kRecordHotkey, modifiers, key);
     }
     if (!app.hotkeyOk) {                               // another app had it, maybe only for a moment at sign-in
         UINT modifiers, key;
@@ -679,6 +792,7 @@ std::vector<OpenWindow> openWindows() {
 
 std::wstring withoutExe(std::wstring n) { if (n.size() > 4 && _wcsicmp(n.c_str() + n.size() - 4, L".exe") == 0) n.resize(n.size() - 4); return n; }
 
+bool g_previewRecording = false;                                       // --menu-preview: a long recording is running
 bool g_previewEnding = false;                                          // --menu-preview: show the row for a held ending
 std::optional<State> g_preview;                                        // --menu-preview: a made-up status
 
@@ -696,6 +810,13 @@ FlyoutContent menu() {
     saveRow.enabled = g_preview || (app.recorder && app.ready);
     saveRow.action = save;
     add(saveRow);
+    const bool on = g_preview ? g_previewRecording : app.recordOn;
+    Row record{Row::Item, on ? Icon::Stop : Icon::Record, on ? L"Stop recording" : L"Start recording"};
+    record.value = on ? (g_preview ? L"12:34" : app.recordSince > 0 ? clock(nowMs() - app.recordSince) : L"starting") : g_preview || app.recordHotkeyOk ? app.settings.recordHotkey : L"";
+    record.enabled = on || g_preview || (app.recorder && app.ready && !app.closing);
+    record.selected = false;
+    record.action = toggleRecording;
+    add(record);
 
     // What to record. The segment shows the list being picked from, else what is being recorded.
     // The monitors and windows to offer: made-up ones in a preview, so pictures never hold what's on this desktop.
@@ -713,7 +834,7 @@ FlyoutContent menu() {
     }
     const P shown = app.picking != P::None ? app.picking
                   : app.manual.kind == Target::Monitor ? P::Monitor : app.manual.kind == Target::Window ? P::Window : P::None;
-    add({Row::Overline, Icon::None, L"RECORD"});
+    add({Row::Overline, Icon::None, L"WHAT TO RECORD"});
     add(row(Row::Segment, Icon::Gamepad, L"Games", L"", shown == P::None, [] {
         app.picking = P::None;
         if (app.manual.kind != Target::None) { app.manual = {}; setTarget({}); }
@@ -791,6 +912,7 @@ int menuPreview(std::wstring folder) {
         {L"7-failing", {Light::Bad, L"Not recording", L"Roblox", L"Recording keeps failing: the graphics driver stopped answering. Trying again."}, App::Picking::None, {}, L""},
         {L"8-update", {Light::Idle, L"Idle", L"Waiting for a game", L""}, App::Picking::None, {}, L""},
         {L"9-ending", recording, App::Picking::None, {}, L""},
+        {L"10-recording-video", recording, App::Picking::None, {}, L""},
     };
     std::string report;
     for (auto& shot : shots) {
@@ -801,6 +923,7 @@ int menuPreview(std::wstring folder) {
         app.maybeName = shot.maybe;
         app.update = wcscmp(shot.name, L"8-update") == 0 ? L"0.2.0" : L"";
         g_previewEnding = wcscmp(shot.name, L"9-ending") == 0;
+        g_previewRecording = wcscmp(shot.name, L"10-recording-video") == 0;
         const auto content = menu();
         for (float scale : {1.f, 1.5f}) {
             const auto path = folder + L"\\" + shot.name + (scale > 1 ? L"@150.png" : L".png");
@@ -821,11 +944,12 @@ void showMenu(POINT at) {
 LRESULT CALLBACK windowProc(HWND wnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == app.taskbarCreated && m) { updateTray(true); return 0; }  // Explorer restarted
     switch (m) {
-        case WM_HOTKEY: if (wp == kSendHotkey) sendOffered(); else save(); return 0;
-        case WM_TIMER: if (wp == kOfferEnds) endOffer(); else tick(); return 0;
+        case WM_HOTKEY: if (wp == kSendHotkey) sendOffered(); else if (wp == kRecordHotkey) toggleRecording(); else save(); return 0;
+        case WM_TIMER: if (wp == kOfferEnds) endOffer(); else if (wp == kClock) refreshFlyout(); else tick(); return 0;
         case WM_FRONT: look(); return 0;
         case WM_UPDATENOW: startUpdate(); return 0;
         case WM_SAVEENDING: saveEnding(); return 0;
+        case WM_RECORD: toggleRecording(); return 0;
         case WM_TRAY:
             if (LOWORD(lp) == WM_LBUTTONUP || LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_KEYSELECT) showMenu({short(LOWORD(wp)), short(HIWORD(wp))});
             return 0;
@@ -878,6 +1002,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
         if (HWND other = FindWindowW(className.c_str(), nullptr)) PostMessageW(other, WM_SAVEENDING, 0, 0);
         return 0;
     }
+    if (wcsstr(arguments, L"--record")) {                              // same as clicking Start or Stop recording in the running copy's menu
+        if (HWND other = FindWindowW(className.c_str(), nullptr)) PostMessageW(other, WM_RECORD, 0, 0);
+        return 0;
+    }
     if (alreadyRunning || quit) {                                      // already running: show its menu, or end it
         if (HWND other = FindWindowW(className.c_str(), nullptr)) {
             AllowSetForegroundWindow(ASFW_ANY);
@@ -891,6 +1019,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR arguments, int) {
     app.instance = instance;
     app.goodSound = makeSound(784, 1175, 0.12);
     app.badSound = makeSound(392, 294, 0.16);
+    app.startSound = makeSound(587, 880, 0.12);
+    app.stopSound = makeSound(880, 587, 0.12);
     uiStart(instance);
 
     WNDCLASSW c{};

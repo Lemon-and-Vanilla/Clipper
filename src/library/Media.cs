@@ -97,6 +97,8 @@ public static class Media {
             }
         }
         if (info.Width == 0) throw new Exception("This file has no picture.");
+        var indexed = Mp4.Keyframes(path);
+        if (indexed != null) { info.Keyframes = indexed; return info; }
         foreach (var line in Run("ffprobe.exe", "-v error -select_streams v:0 -show_entries packet=pts_time,flags -of csv=p=0 " + Quote(path)).Split('\n')) {
             var part = line.Trim().Split(',');
             double t;
@@ -229,17 +231,18 @@ public static class Media {
         var start = new ProcessStartInfo(Path.Combine(Folder, "ffmpeg.exe"), "-v quiet -nostdin -i " + Quote(source) + " -map 0:a:" + track + " -ac 1 -ar 8000 -f s16le -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
         var peaks = new List<float>();
         using (var p = Process.Start(start)) using (cancel.Register(() => { try { p.Kill(); } catch { } })) {
-            var raw = new MemoryStream();
-            p.StandardOutput.BaseStream.CopyTo(raw);
-            p.WaitForExit();
-            cancel.ThrowIfCancellationRequested();
-            var b = raw.GetBuffer();
-            int samples = (int)raw.Length / 2;
-            for (int s = 0; s < samples; s += slice) {
+            var b = new byte[slice * 2];                           // a slice at a time: an hour is too much to hold for every track
+            var sound = new BufferedStream(p.StandardOutput.BaseStream, 1 << 16);
+            for (int got = b.Length; got == b.Length;) {
+                got = 0;
+                for (int r; got < b.Length && (r = sound.Read(b, got, b.Length - got)) > 0;) got += r;
+                if (got < 2) break;
                 int top = 0;
-                for (int i = s; i < Math.Min(samples, s + slice); i++) top = Math.Max(top, Math.Abs((int)BitConverter.ToInt16(b, i * 2)));
+                for (int i = 0; i + 1 < got; i += 2) top = Math.Max(top, Math.Abs((int)BitConverter.ToInt16(b, i)));
                 peaks.Add(top / 32768f);
             }
+            p.WaitForExit();
+            cancel.ThrowIfCancellationRequested();
         }
         return peaks.ToArray();
     }

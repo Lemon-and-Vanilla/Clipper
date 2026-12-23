@@ -188,6 +188,8 @@ public:
                 rect(2, 6, 20, 12, 2);
                 line({{6, 12}, {10, 12}}); line({{8, 10}, {8, 14}}); line({{15, 13}, {15.01f, 13}}); line({{18, 11}, {18.01f, 11}});
                 break;
+            case Icon::Record: g->DrawEllipse(&pen, 2.f, 2.f, 20.f, 20.f); g->DrawEllipse(&pen, 8.f, 8.f, 8.f, 8.f); break;
+            case Icon::Stop: rect(5, 5, 14, 14, 2); break;
             case Icon::Back: line({{15, 18}, {9, 12}, {15, 6}}); break;
             case Icon::Chevron: line({{9, 18}, {15, 12}, {9, 6}}); break;
             case Icon::Check: line({{20, 6}, {9, 17}, {4, 12}}); break;
@@ -332,7 +334,7 @@ float drawMenu(Canvas& c, const FlyoutContent& m, float x, float top, bool draw,
                 }
                 ring(hot, left, y, inner, 44, 4);
                 if (r.enabled) hit(left, y, inner, 44, i);
-                y += 44 + 16; ++i; break;
+                y += 44 + (i + 1 < int(rows.size()) && rows[i + 1].kind == Row::Item ? 8 : 16); ++i; break;
             }
             case Row::Segment: {
                 const int n = run(i);
@@ -415,7 +417,7 @@ float drawMenu(Canvas& c, const FlyoutContent& m, float x, float top, bool draw,
                 }
                 ring(hot, rx, y, rw, 44, 4);
                 if (r.enabled) hit(rx, y, rw, 44, i);
-                y += 44; ++i; break;
+                y += 44 + (i + 1 < int(rows.size()) && rows[i + 1].kind == Row::Overline ? 12 : 0); ++i; break;
             }
         }
     }
