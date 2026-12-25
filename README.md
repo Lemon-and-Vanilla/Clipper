@@ -1,6 +1,6 @@
 # Clipper (working title)
 
-An instant replay app for Windows 11. It keeps the last moments of your game in memory, and a hotkey saves them as a video. The plan and the reasons behind it are in [DESIGN.md](DESIGN.md).
+An instant replay app for Windows 11. It keeps the last moments of your game in memory, and a hotkey saves them as a video. The plan and the reasons behind it are in [DESIGN.md](DESIGN.md). Privacy: [PRIVACY.md](PRIVACY.md). Code signing: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 ## Using it
 
