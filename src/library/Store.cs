@@ -74,7 +74,7 @@ public class Clip {
     public double Seconds;                  // 0 until the thumbnail has been made
     public bool Favorite;
     public string Thumb;
-    public ClipEdits Edits;                 // the remembered trim, crop and sound; null for an untouched clip
+    public ClipEdits Edits;                 // the remembered trim, crop, shape and sound; null for an untouched clip
     // How long it plays: the trimmed length once it has been trimmed.
     public double Length { get { return Edits != null && Edits.End > Edits.Start ? Edits.End - Edits.Start : Seconds; } }
     // Our names repeat the game and date. Show just the date for those, and the name itself once it has been changed.
@@ -145,7 +145,7 @@ public static class ClipStore {
     static string Key(Clip c) {
         using (var sha = SHA1.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(c.Name + "|" + c.Bytes + "|" + c.Time.Ticks))).Replace("-", "").Substring(0, 20);
     }
-    // An edited clip's picture shows its trimmed start and its crop, so it gets its own file.
+    // An edited clip's picture shows its trimmed start, crop and shape, so it gets its own file.
     static string ThumbKey(Clip c, ClipEdits edits) { string look = edits == null ? null : edits.Look; return Key(c) + (look == null ? "" : "e" + look); }
     static void UseThumb(Clip c, string file) {
         var n = Path.GetFileNameWithoutExtension(file);
@@ -161,7 +161,7 @@ public static class ClipStore {
         lock (failedThumbs) if (failedThumbs.Contains(key)) return;
         string temp = Path.Combine(ThumbFolder, Guid.NewGuid().ToString("N") + ".tmp.jpg");
         double seconds;
-        try { seconds = edits == null ? Media.Thumbnail(c.Path, temp) : Media.Thumbnail(c.Path, temp, edits.Start + Math.Min(0.5, Math.Max(0, edits.End - edits.Start) / 2), edits.Crop); }
+        try { seconds = edits == null ? Media.Thumbnail(c.Path, temp) : Media.Thumbnail(c.Path, temp, edits.Start + Math.Min(0.5, Math.Max(0, edits.End - edits.Start) / 2), edits.Crop, PictureFrame.Of(edits.Frame)); }
         catch (Exception) { lock (failedThumbs) failedThumbs.Add(key); try { File.Delete(temp); } catch { } throw; }
         string final = Path.Combine(ThumbFolder, key + "-" + (int)(seconds * 1000) + ".jpg");
         if (File.Exists(final)) File.Delete(temp); else File.Move(temp, final);
@@ -193,31 +193,32 @@ public static class ClipStore {
 public class ClipEdits {
     public double Start, End;                                 // seconds into the original
     public Crop Crop;
+    public string Frame;                                      // a PictureFrame's key; null keeps the picture's own shape
     public Dictionary<string, double> Volume = new Dictionary<string, double>();     // by track name; missing means 100%
     public List<string> Muted = new List<string>();
     // What the clip's picture depends on; null when it's the same as the original's.
     [ScriptIgnore] public string Look {
         get {
-            if (Crop == null && Start < 0.05) return null;
-            string what = Math.Round(Start * 10) + (Crop == null ? "" : "|" + Crop.X + "," + Crop.Y + "," + Crop.Width + "," + Crop.Height);
+            if (Crop == null && Frame == null && Start < 0.05) return null;
+            string what = Math.Round(Start * 10) + (Crop == null ? "" : "|" + Crop.X + "," + Crop.Y + "," + Crop.Width + "," + Crop.Height) + (Frame == null ? "" : "|" + Frame);
             using (var sha = SHA1.Create()) return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(what))).Replace("-", "").Substring(0, 8);
         }
     }
     public bool HasSound { get { return Volume.Count > 0 || Muted.Count > 0; } }
     // Null when nothing differs from the original, so untouched clips leave no trace.
-    public static ClipEdits Of(double start, double end, double duration, Crop crop, IEnumerable<Track> tracks) {
-        var e = new ClipEdits { Start = Math.Round(start, 3), End = Math.Round(end, 3), Crop = crop };
+    public static ClipEdits Of(double start, double end, double duration, Crop crop, PictureFrame frame, IEnumerable<Track> tracks) {
+        var e = new ClipEdits { Start = Math.Round(start, 3), End = Math.Round(end, 3), Crop = crop, Frame = frame == null ? null : frame.Key };
         foreach (var t in tracks) {
             if (Math.Abs(t.Volume - 1) > 0.001) e.Volume[t.Title] = Math.Round(t.Volume, 3);
             if (t.Muted) e.Muted.Add(t.Title);
         }
         bool whole = start < 0.01 && end > duration - 0.01;
-        return whole && crop == null && e.Volume.Count == 0 && e.Muted.Count == 0 ? null : e;
+        return whole && crop == null && frame == null && e.Volume.Count == 0 && e.Muted.Count == 0 ? null : e;
     }
-    // The trim and crop as an export of this clip, kept inside it in case the file has changed since.
+    // The trim, crop and shape as an export of this clip, kept inside it in case the file has changed since.
     public Edit ToEdit(MediaInfo info) {
         double start = Math.Max(0, Math.Min(info.Duration - 0.5, Start)), end = Math.Min(info.Duration, Math.Max(start + 0.5, End));
-        return new Edit { Start = start, End = end, Exact = start - Media.FastStart(info, start) > 0.008,
+        return new Edit { Start = start, End = end, Exact = start - Media.FastStart(info, start) > 0.008, Frame = PictureFrame.Of(Frame),
             Crop = Crop == null ? null : Crop.Fit(Crop.X, Crop.Y, Crop.Width, Crop.Height, info.Width, info.Height) };
     }
     // Sets a freshly read clip's tracks to the remembered sound.

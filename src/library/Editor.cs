@@ -78,7 +78,7 @@ public partial class LibraryWindow {
         Find<Canvas>("Waves").Children.Clear();
         Find<Canvas>("Ruler").Children.Clear();
         foreach (var t in new[] { "LengthText", "LengthNote", "DiscordNote", "Position" }) Find<TextBlock>(t).Text = "";
-        Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = Find<Button>("Crop").IsEnabled = false;
+        Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = Find<Button>("Crop").IsEnabled = Find<ComboBox>("Shape").IsEnabled = false;
         Find<Button>("SendDiscord").Visibility = Settings.Get("discord_ready", false) ? Visibility.Visible : Visibility.Collapsed;
         SelectInDrawer();
 
@@ -115,7 +115,7 @@ public partial class LibraryWindow {
             var saved = clip.Edits = EditStore.Get(clip.Path);     // pick up where this clip was left (fresh: a rescan makes new Clip objects)
             if (saved != null) {
                 var edit = saved.ToEdit(info);
-                from = edit.Start; to = edit.End; crop = edit.Crop;
+                from = edit.Start; to = edit.End; crop = edit.Crop; frame = edit.Frame;
                 saved.ApplySound(info.Parts);
             }
             position = from;
@@ -125,7 +125,7 @@ public partial class LibraryWindow {
             PaintRuler();
             PaintTrim();
             Find<Button>("CopyDiscord").IsEnabled = Find<Button>("SendDiscord").IsEnabled = Find<Button>("SaveCopy").IsEnabled = work == null;
-            Find<Button>("Crop").IsEnabled = true;
+            Find<Button>("Crop").IsEnabled = Find<ComboBox>("Shape").IsEnabled = true;
             ShowCrop();
             PaintEdited();                                            // the player keeps its crop setting from the clip before
             foreach (var each in waves) {
@@ -180,7 +180,7 @@ public partial class LibraryWindow {
     void RememberEdits() {
         rememberLater.Stop();
         if (open == null || info == null) return;
-        var edits = ClipEdits.Of(from, to, info.Duration, crop, info.Parts);
+        var edits = ClipEdits.Of(from, to, info.Duration, crop, frame, info.Parts);
         string lookBefore = open.Edits == null ? null : open.Edits.Look;
         try { EditStore.Set(open.Path, edits); } catch (Exception e) { ShowResult("danger", "Your edit couldn't be remembered: " + e.Message); return; }
         lock (open) {                                          // the same lock the picture maker holds
@@ -191,7 +191,7 @@ public partial class LibraryWindow {
     }
     void PaintEdited() { Find<Button>("UndoEdits").Visibility = open != null && open.Edits != null ? Visibility.Visible : Visibility.Collapsed; }
     void UndoEdits() {
-        if (open == null || !Confirm("Undo all edits?", "The trim, crop and sound go back to how the clip was recorded.", "Undo edits")) return;
+        if (open == null || !Confirm("Undo all edits?", "The trim, crop, shape and sound go back to how the clip was recorded.", "Undo edits")) return;
         rememberLater.Stop();
         var clip = open;
         try { EditStore.Set(clip.Path, null); } catch (Exception e) { ShowResult("danger", "That didn't work: " + e.Message); return; }
@@ -202,7 +202,7 @@ public partial class LibraryWindow {
     double TimeAt(double x) { return info == null ? 0 : Math.Max(0, Math.Min(info.Duration, (x - 8) / Wide * info.Duration)); }
     double XOf(double t) { return 8 + t / Math.Max(0.1, info.Duration) * Wide; }
     // Only the start needs re-encoding to be exact. If it already sits on a keyframe, the fast way is just as precise.
-    Edit CurrentEdit() { return new Edit { Start = from, End = to, Exact = from - Media.FastStart(info, from) > 0.008, Crop = LiveCrop() }; }
+    Edit CurrentEdit() { return new Edit { Start = from, End = to, Exact = from - Media.FastStart(info, from) > 0.008, Crop = LiveCrop(), Frame = frame }; }
 
     const double RulerHeight = 24, VideoRow = 40, TrackRow = 32, Gap = 4;
     readonly List<Wave> waves = new List<Wave>();
@@ -453,7 +453,7 @@ public partial class LibraryWindow {
 
     void OnKey(object sender, KeyEventArgs e) {
         if (Find<Grid>("SettingsPage").Visibility == Visibility.Visible) { if (e.Key == Key.Escape && !capturing) { ShowLibrary(); e.Handled = true; } return; }
-        if (open == null) return;
+        if (open == null || Find<ComboBox>("Shape").IsDropDownOpen) return;       // the open list has its own keys
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) { ShowDrawer(true); e.Handled = true; return; }
         bool plain = Keyboard.Modifiers == ModifierKeys.None;
         // Esc always cancels a crop, even with Shift or Ctrl held; C and Enter keep it only on their own (Ctrl+C is copy).

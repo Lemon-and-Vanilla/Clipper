@@ -100,11 +100,13 @@
           <StackPanel Orientation="Horizontal"><Path Data="{StaticResource i-crop}" Style="{StaticResource icon}" Stroke="{StaticResource text}"/><TextBlock x:Name="CropText" Text="Crop" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel>
         </Button>
         <Button x:Name="CropReset" Style="{StaticResource secondary}" Content="Reset" ToolTip="Keep the whole picture" Margin="8,0,0,0" Visibility="Collapsed"/>
-        <Button x:Name="CropDone" Style="{StaticResource primary}" Content="Done" ToolTip="Back to the video (Enter)" Margin="8,0,16,0" Visibility="Collapsed"/>
+        <Button x:Name="CropDone" Style="{StaticResource primary}" Content="Done" ToolTip="Back to the video (Enter)" Margin="8,0,0,0" Visibility="Collapsed"/>
         <Button x:Name="CopyDiscord" DockPanel.Dock="Right" Style="{StaticResource primary}" Content="Copy for Discord"/>
         <Button x:Name="SaveCopy" DockPanel.Dock="Right" Style="{StaticResource secondary}" Content="Save copy" ToolTip="Saves your edit as a new clip. The original stays as it is." Margin="0,0,8,0"/>
         <Button x:Name="SendDiscord" DockPanel.Dock="Right" Style="{StaticResource secondary}" Content="Send to channel" ToolTip="Posts this clip in your Discord channel" Margin="0,0,8,0" Visibility="Collapsed"/>
         <Button x:Name="Cancel" DockPanel.Dock="Right" Style="{StaticResource secondary}" Content="Cancel" Visibility="Collapsed" Margin="0,0,8,0"/>
+        <!-- After the buttons on the right, so a narrow window cuts this off before them -->
+        <ComboBox x:Name="Shape" Width="148" Margin="8,0,16,0" ToolTip="Fits the whole picture into a phone or square video, with black bars" AutomationProperties.Name="Video shape"/>
         <Grid Margin="0,0,16,0" VerticalAlignment="Center">
           <TextBlock x:Name="DiscordNote" Style="{StaticResource caption}" TextAlignment="Right" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
           <DockPanel x:Name="Result" HorizontalAlignment="Right" Visibility="Collapsed"><Ellipse x:Name="ResultDot" Width="8" Height="8" VerticalAlignment="Top" Margin="0,4,8,0"/><TextBlock x:Name="ResultText" Style="{StaticResource caption}" Foreground="{StaticResource text}" TextWrapping="Wrap"/></DockPanel>

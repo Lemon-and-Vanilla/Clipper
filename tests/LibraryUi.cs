@@ -227,20 +227,33 @@ public partial class LibraryWindow {
         Ok("Done keeps the crop", !cropping && square != null && square.Width == square.Height && Shown("CropText") == square.ToString() && Find<Border>("PlayerHost").Visibility == Visibility.Visible, Shown("CropText"));
         await Task.Delay(500); await Picture("3d-cropped");
 
+        // Shape: the player takes the phone's shape, and the choice is part of the clip's edits.
+        var shape = Find<ComboBox>("Shape"); var video = (FrameworkElement)Find<Border>("PlayerHost").Child;
+        double wideBefore = video.ActualWidth;
+        shape.SelectedIndex = 1; await Task.Delay(800);
+        Ok("a phone shape shows in the player", Math.Abs(video.ActualWidth * 16 / 9 - video.ActualHeight) < 2 && video.ActualHeight > Find<Border>("PlayerHost").ActualHeight - 2, video.ActualWidth + "x" + video.ActualHeight);
+        ScreenPicture("3e-phone-player"); await Picture("3e-phone");
+        Ok("the shape is remembered with the crop", EditStore.Get(first.Path).Frame == "9:16" && EditStore.Get(first.Path).Crop.Width == square.Width);
+        var framed = first.Edits.Look;
+        shape.SelectedIndex = 0; await Task.Delay(700);
+        Ok("the original shape comes back", video.ActualWidth == wideBefore && EditStore.Get(first.Path).Frame == null && first.Edits.Look != framed);
+        shape.SelectedIndex = 1; await Task.Delay(700);
+
         Press("OpenDrawer"); await Task.Delay(200);
         Ok("clip list slides in", DrawerOpen && Shown("DrawerCount") == all.ToString() && ((Clip)Find<ListBox>("DrawerList").SelectedItem).Path == first.Path);
         await Picture("5-drawer");
         Press("SaveCopy");                                         // keeps saving while another clip is opened
         Find<TextBox>("DrawerSearch").Text = "mine"; await Task.Delay(100);
         Ok("search inside the editor", Find<ListBox>("DrawerList").Items.Cast<Clip>().All(c => c.Game == "Minecraft") && Find<ListBox>("DrawerList").Items.Count > 0 && open == first);
+        await Picture("5b-drawer-phone");
         var running = player;
         Find<ListBox>("DrawerList").SelectedItem = Find<ListBox>("DrawerList").Items.Cast<Clip>().First(c => c.Path == second.Path);
-        Ok("picking a clip switches to it", await Until(() => open != null && open.Path == second.Path && info != null && position > 0.2) && player == running && from == 0 && DrawerOpen && crop == null && Shown("CropText") == "Crop");
+        Ok("picking a clip switches to it", await Until(() => open != null && open.Path == second.Path && info != null && position > 0.2) && player == running && from == 0 && DrawerOpen && crop == null && Shown("CropText") == "Crop" && frame == null && shape.SelectedIndex == 0 && video.ActualWidth > video.ActualHeight);
         Ok("the save finished anyway", await Until(() => work == null, 30) && Shown("ResultText").Contains(": Saved as"), Shown("ResultText"));      // another clip is open, so the message names the one it is about
         string edited = Path.Combine(Path.GetDirectoryName(first.Path), first.Name + " (edited).mp4");
         var made = File.Exists(edited) ? Media.Read(edited) : null;
         Ok("edited copy is right", made != null && Math.Abs(made.Duration - length / 2) < 0.1 && made.Tracks.Count == 5, made == null ? "missing" : made.Duration + " s");
-        Ok("edited copy is cropped", made != null && made.Width == square.Width && made.Height == square.Height, made == null ? "missing" : made.Width + "x" + made.Height);
+        Ok("edited copy is phone-shaped", made != null && made.Width == 1080 && made.Height == 1920, made == null ? "missing" : made.Width + "x" + made.Height);
         await Picture("6-switched");
         Ok("new clip shows up in the list", await Until(() => clips.Count == all + 1, 5));
 
@@ -256,13 +269,13 @@ public partial class LibraryWindow {
             remembered == null ? "nothing" : remembered.Start + "-" + remembered.End + " " + remembered.Crop);
         Ok("the untouched clip has no edits", EditStore.Get(second.Path) == null && second.Edits == null);
         OpenClip(first);
-        Ok("reopening a clip brings its edits back", await Until(() => open == first && info != null && Math.Abs(from - remembered.Start) < 0.05 && Math.Abs(to - remembered.End) < 0.05 && crop != null && crop.Width == square.Width, 10)
+        Ok("reopening a clip brings its edits back", await Until(() => open == first && info != null && Math.Abs(from - remembered.Start) < 0.05 && Math.Abs(to - remembered.End) < 0.05 && crop != null && crop.Width == square.Width && frame != null && shape.SelectedIndex == 1, 10)
             && Find<Button>("UndoEdits").Visibility == Visibility.Visible, from + "-" + to + " " + crop);
         Ok("and it plays from the trimmed start", await Until(() => position >= remembered.Start - 0.1, 5), position.ToString());
         info.Parts.First().Volume = 0.5; EditsChanged(); await Task.Delay(800);
         Ok("a volume change is remembered too", EditStore.Get(first.Path) != null && EditStore.Get(first.Path).Volume.ContainsKey(info.Parts.First().Title));
         EditStore.Set(first.Path, null); first.Edits = null; first.Thumb = null; OpenClip(first);
-        Ok("undoing edits gives the whole clip back", await Until(() => open == first && info != null && from == 0 && Math.Abs(to - info.Duration) < 0.01 && crop == null && info.Parts.First().Volume == 1, 10)
+        Ok("undoing edits gives the whole clip back", await Until(() => open == first && info != null && from == 0 && Math.Abs(to - info.Duration) < 0.01 && crop == null && frame == null && info.Parts.First().Volume == 1, 10)
             && Find<Button>("UndoEdits").Visibility != Visibility.Visible);
         OpenClip(second); await Until(() => open == second && info != null, 10);
         Press("OpenDrawer"); Find<TextBox>("DrawerSearch").Text = "506k edited"; await Task.Delay(100);

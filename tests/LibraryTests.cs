@@ -87,6 +87,31 @@ static class LibraryTests {
         r = Media.Read(o);
         Check(r.Bytes <= 8e6 && r.Tracks.Count == 1 && r.Width == r.Height && r.Height <= square.Height, string.Format("crop for an 8 MB limit: {0:0.0} MB at {1}x{2}", r.Bytes / 1e6, r.Width, r.Height));
 
+        // Shape: the whole picture in the middle of a phone or square frame, black above and below, with or without a crop
+        var phone = PictureFrame.Of("9:16");
+        o = at("phone.mp4");
+        Media.Export(clip, o, info, new Edit { Start = 1, End = 4, Frame = phone }, false, 0, null, none);
+        r = Media.Read(o);
+        Check(r.Width == 1080 && r.Height == 1920 && r.Tracks.Count == 5 && Math.Abs(r.Duration - 3) < 0.05, "phone: " + r.Width + "x" + r.Height + ", " + r.Tracks.Count + " tracks, " + r.Duration + " s");
+        int tall = 1080 * info.Height / info.Width / 2 * 2, bar = (1920 - tall) / 2;
+        Check(Tiles(o, 1.5, new Crop { X = 0, Y = 0, Width = 1080, Height = bar - 4 }, work).Concat(Tiles(o, 1.5, new Crop { X = 0, Y = 1920 - bar + 4, Width = 1080, Height = bar - 4 }, work)).All(b => b < 3), "phone: black above and below");
+        same = Differ(Tiles(o, 1.5, new Crop { X = 0, Y = bar, Width = 1080, Height = tall }, work), Tiles(clip, 2.5, null, work));
+        Check(same < 8, string.Format("phone: the whole picture is in the middle (differs by {0:0.0})", same));
+        o = at("phone-cropped.mp4");
+        Media.Export(clip, o, info, new Edit { Start = 1, End = 4, Crop = square, Frame = phone }, false, 0, null, none);
+        r = Media.Read(o);
+        same = Differ(Tiles(o, 1.5, new Crop { X = 0, Y = 420, Width = 1080, Height = 1080 }, work), Tiles(clip, 2.5, square, work));
+        Check(r.Width == 1080 && r.Height == 1920 && same < 8, string.Format("phone after a square crop: the crop fills the width (differs by {0:0.0})", same));
+        o = at("phone-discord.mp4");
+        Media.Export(clip, o, info, new Edit { Start = 0, End = info.Duration, Frame = phone }, true, 8, null, none);
+        r = Media.Read(o);
+        Check(r.Bytes <= 8e6 && r.Tracks.Count == 1 && Math.Abs(r.Width * 16.0 / 9 - r.Height) < 4, string.Format("phone for an 8 MB limit: {0:0.0} MB at {1}x{2}", r.Bytes / 1e6, r.Width, r.Height));
+        o = at("square.mp4");
+        Media.Export(clip, o, info, new Edit { Start = 1, End = 2, Frame = PictureFrame.Of("1:1") }, false, 0, null, none);
+        r = Media.Read(o);
+        Check(r.Width == 1080 && r.Height == 1080, "square: " + r.Width + "x" + r.Height);
+        Check(PictureFrame.Of(null) == null && PictureFrame.Of("a shape from a newer version") == null, "an unknown shape is the picture's own");
+
         // Volumes: the game's tone must follow its slider, and muting must remove it
         double full = Loudness(clip, 1);
         foreach (var t in info.Parts) t.Muted = t.Title != "Game";
@@ -111,6 +136,9 @@ static class LibraryTests {
         catch (Exception e) { Check(e.Message.Contains("too big"), "too big: refused, " + e.Message); }
         Check(!Directory.GetFiles(work, "too big*").Any(), "too big: nothing left behind");
         Check(Media.Thumbnail(clip, at("thumb.jpg")) > 5 && new FileInfo(at("thumb.jpg")).Length > 1000, "thumbnail");
+        Media.Thumbnail(clip, at("thumb-phone.jpg"), 0.5, square, phone);
+        var card = Media.Read(at("thumb-phone.jpg"));
+        Check(card.Width == 480 && card.Height == 270, "thumbnail of a phone-shaped clip fills its card: " + card.Width + "x" + card.Height);
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;
     }

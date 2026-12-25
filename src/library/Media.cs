@@ -40,13 +40,26 @@ public class Crop {
     public override string ToString() { return Width + " × " + Height; }
 }
 
+// A frame of a fixed shape that the whole picture is fitted into, with black bars where it doesn't reach.
+public class PictureFrame {
+    public string Key, Name;                  // the key is what edits.json remembers
+    public int Width, Height;
+    public static readonly PictureFrame[] All = {
+        new PictureFrame { Key = "9:16", Name = "Phone (9:16)", Width = 1080, Height = 1920 },
+        new PictureFrame { Key = "1:1", Name = "Square (1:1)", Width = 1080, Height = 1080 } };
+    public static PictureFrame Of(string key) { return All.FirstOrDefault(f => f.Key == key); }
+    public string Filter { get { return string.Format("scale={0}:{1}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,pad={0}:{1}:-1:-1:color=black,setsar=1", Width, Height); } }
+}
+
 public class Edit {
     public double Start, End;
     public bool Exact;                        // cut on the precise frame, which needs the picture to be re-encoded
     public Crop Crop;                         // null keeps the whole picture
+    public PictureFrame Frame;                // null keeps the picture's own shape
+    public bool Redraws { get { return Exact || Crop != null || Frame != null; } }
     public double Length { get { return End - Start; } }
-    public int Width(MediaInfo info) { return Crop != null ? Crop.Width : info.Width; }
-    public int Height(MediaInfo info) { return Crop != null ? Crop.Height : info.Height; }
+    public int Width(MediaInfo info) { return Frame != null ? Frame.Width : Crop != null ? Crop.Width : info.Width; }
+    public int Height(MediaInfo info) { return Frame != null ? Frame.Height : Crop != null ? Crop.Height : info.Height; }
 }
 
 public static class Media {
@@ -145,7 +158,7 @@ public static class Media {
         return string.Format(Inv, "-c:v {3} {4} -b:v {0:0.##}M -maxrate {1:0.##}M -bufsize {2:0.##}M -g 60 -pix_fmt nv12", mbps, mbps * 1.3, mbps * 2, name, extra);
     }
 
-    public class Plan { public double VideoMbps; public int Height; public bool Reencode; public Crop Crop; }
+    public class Plan { public double VideoMbps; public int Height; public bool Reencode; public Crop Crop; public PictureFrame Frame; }
     // The bit rate that looks as good as the original for a picture this size, at most 40 Mbps.
     public static double FullMbps(int width, int height) { return Math.Min(40, width * height * 14.5 / 1e6); }
 
@@ -156,8 +169,8 @@ public static class Media {
         double audioBits = 192000 * length, limitBits = limitMb * 1e6 * 8 * 0.95;       // Discord counts in millions
         double sourceBits = info.Bytes * 8.0 * length / Math.Max(0.1, info.Duration);    // includes the extra tracks: safely high
         int width = edit.Width(info), height = edit.Height(info);
-        var plan = new Plan { Height = height, Crop = edit.Crop };
-        if (!edit.Exact && edit.Crop == null && sourceBits + audioBits <= limitBits) return plan;
+        var plan = new Plan { Height = height, Crop = edit.Crop, Frame = edit.Frame };
+        if (!edit.Redraws && sourceBits + audioBits <= limitBits) return plan;
         plan.Reencode = true;
         double fits = (limitBits - audioBits) / length / 1e6, wants = FullMbps(width, height);
         plan.VideoMbps = Math.Max(0.4, Math.Min(fits * 0.92, wants));
@@ -172,7 +185,7 @@ public static class Media {
     // forDiscord: one sound track and a size limit. Otherwise every track is kept next to the new mix.
     public static void Export(string source, string target, MediaInfo info, Edit edit, bool forDiscord, double limitMb, Action<double> progress, CancellationToken cancel) {
         var plan = forDiscord ? PlanForSize(info, edit, limitMb) :
-            new Plan { Height = edit.Height(info), Reencode = edit.Exact || edit.Crop != null, VideoMbps = FullMbps(edit.Width(info), edit.Height(info)), Crop = edit.Crop };
+            new Plan { Height = edit.Height(info), Reencode = edit.Redraws, VideoMbps = FullMbps(edit.Width(info), edit.Height(info)), Crop = edit.Crop, Frame = edit.Frame };
         double start = edit.Exact || plan.Reencode ? edit.Start : FastStart(info, edit.Start);
         string partial = target + ".partial";
         for (int attempt = 0; ; attempt++) {
@@ -185,7 +198,7 @@ public static class Media {
                 // Encoders don't hit a size exactly. If it came out too big, aim lower and try once more.
                 long size = new FileInfo(partial).Length;
                 if (forDiscord && size > limitMb * 1e6 && attempt < 2) {
-                    if (!plan.Reencode) { plan = PlanForSize(info, new Edit { Start = start, End = edit.End, Exact = true, Crop = edit.Crop }, limitMb); }
+                    if (!plan.Reencode) { plan = PlanForSize(info, new Edit { Start = start, End = edit.End, Exact = true, Crop = edit.Crop, Frame = edit.Frame }, limitMb); }
                     else plan.VideoMbps *= limitMb * 1e6 / size * 0.93;
                     continue;
                 }
@@ -212,7 +225,8 @@ public static class Media {
             var filters = new List<string>();
             var crop = plan.Crop;
             if (crop != null) filters.Add(string.Format(Inv, "crop={0}:{1}:{2}:{3}", crop.Width, crop.Height, crop.X, crop.Y));
-            if (plan.Height != (crop != null ? crop.Height : info.Height)) filters.Add("scale=-2:" + plan.Height + ":flags=lanczos");
+            if (plan.Frame != null) filters.Add(plan.Frame.Filter);
+            if (plan.Height != (plan.Frame != null ? plan.Frame.Height : crop != null ? crop.Height : info.Height)) filters.Add("scale=-2:" + plan.Height + ":flags=lanczos");
             if (filters.Count > 0) a.Append("-vf ").Append(string.Join(",", filters)).Append(' ');
             a.Append(EncoderArguments(plan.VideoMbps)).Append(" -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc bt709 ");
         } else a.Append("-c:v copy ");
@@ -253,11 +267,12 @@ public static class Media {
     }
 
     // Returns the clip's length in seconds.
-    // An edited clip's picture starts at its trim and is cropped, padded to the cards' 16:9 with Lumen's surface-1.
-    public static double Thumbnail(string source, string target, double at = 0.5, Crop crop = null) {
+    // An edited clip's picture starts at its trim and is cropped and framed, padded to the cards' 16:9 with Lumen's surface-1.
+    public static double Thumbnail(string source, string target, double at = 0.5, Crop crop = null, PictureFrame frame = null) {
         double length = 0;
-        string look = crop == null ? "scale=480:-2" : string.Format(Inv, "crop={0}:{1}:{2}:{3},scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2:color=0x13181B",
-            crop.Width, crop.Height, crop.X, crop.Y);
+        string look = crop == null && frame == null ? "scale=480:-2" :
+            (crop == null ? "" : string.Format(Inv, "crop={0}:{1}:{2}:{3},", crop.Width, crop.Height, crop.X, crop.Y)) + (frame == null ? "" : frame.Filter + ",") +
+            "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2:color=0x13181B";
         Run("ffmpeg.exe", "-y -v info -nostdin -hide_banner -ss " + N(at) + " -i " + Quote(source) + " -frames:v 1 -an -vf " + look + " -q:v 4 -update 1 " + Quote(target), line => {
             int at = line.IndexOf("Duration: ");
             TimeSpan t;

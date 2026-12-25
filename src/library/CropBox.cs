@@ -1,6 +1,7 @@
 // The editor's crop. Drag the box's corners or sides to resize it, its middle to move it, or anywhere outside it to draw
 // a new one. Windows can't draw anything over the video player, so while the box is out a still frame from the current
 // moment stands in for the video. Once it's done, the player shows only the kept part, and every export is cut to it.
+// Next to it is the shape list, which fits what's kept into a phone or square frame with black bars.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -18,6 +19,7 @@ using Path = System.IO.Path;
 
 public partial class LibraryWindow {
     Crop crop;                                                     // what gets exported; null keeps the whole picture
+    PictureFrame frame;                                            // the shape it's fitted into; null keeps its own
     bool cropping;
     Crop cropBefore;                                               // put back if Esc cancels
     double boxX, boxY, boxW, boxH;                                 // the box while it's out, in the clip's own pixels
@@ -38,6 +40,18 @@ public partial class LibraryWindow {
         Find<Button>("Crop").Click += (s, e) => StartCrop();
         Find<Button>("CropDone").Click += (s, e) => EndCrop(true);
         Find<Button>("CropReset").Click += (s, e) => { if (info != null) SetBox(0, 0, info.Width, info.Height); };
+        var shape = Find<ComboBox>("Shape");
+        shape.Items.Add("Original shape");
+        foreach (var f in PictureFrame.All) shape.Items.Add(f.Name);
+        shape.SelectedIndex = 0;
+        shape.SelectionChanged += (s, e) => {
+            var chosen = shape.SelectedIndex < 1 ? null : PictureFrame.All[shape.SelectedIndex - 1];
+            if (chosen == frame) return;                           // a clip being opened, not a choice
+            frame = chosen;
+            ShowCrop();
+            EditsChanged();
+        };
+        Find<Border>("PlayerHost").SizeChanged += (s, e) => FitPlayer();
         stillLater.Tick += (s, e) => { stillLater.Stop(); LoadStill(); };
 
         var layer = Find<Canvas>("CropLayer");
@@ -209,14 +223,26 @@ public partial class LibraryWindow {
         EditsChanged();
     }
 
-    // A new clip starts uncropped.
+    // A new clip starts uncropped, in its own shape.
     void ResetCrop() {
         if (cropping) EndCrop(false);
-        crop = null;
+        crop = null; frame = null;
         ShowCrop();
     }
 
+    // The player's own window takes the shape's place, and mpv fills what the picture leaves of it with black.
+    void FitPlayer() {
+        var area = Find<Border>("PlayerHost"); var video = area.Child as VideoHost;
+        if (video == null) return;
+        double scale = frame == null ? 0 : Math.Min(area.ActualWidth / frame.Width, area.ActualHeight / frame.Height);
+        video.Width = frame == null ? double.NaN : frame.Width * scale;
+        video.Height = frame == null ? double.NaN : frame.Height * scale;
+        if (player != null) player.Set("background-color", frame == null ? "#13181B" : "#000000");
+    }
+
     void ShowCrop() {
+        Find<ComboBox>("Shape").SelectedIndex = Array.IndexOf(PictureFrame.All, frame) + 1;
+        FitPlayer();
         Find<TextBlock>("CropText").Text = crop == null ? "Crop" : crop.ToString();
         Find<Button>("Crop").ToolTip = crop == null ? "Crop the picture (C)" : "Change the crop (C). Exports keep only this part.";
         if (player != null) player.Set("video-crop", crop == null ? "0x0+0+0" : string.Format("{0}x{1}+{2}+{3}", crop.Width, crop.Height, crop.X, crop.Y));
